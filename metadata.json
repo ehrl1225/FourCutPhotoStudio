@@ -1,0 +1,6 @@
+{
+  "name": "네컷 스튜디오 — 4-Cut Photo Booth",
+  "description": "카메라 연동, 커스텀 프레임 자동 합성, 비동기 프린터 출력 대기열, 개별 컷 저장 및 QR 코드 다운로드를 지원하는 네컷 사진관 데스크톱 앱",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
