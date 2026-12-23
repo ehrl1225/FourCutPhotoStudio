@@ -53,3 +53,29 @@ npm run tauri:build
 - **macOS**: CUPS(`lpstat` / `lp`) 스풀러에 직접 비동기 출력 작업을 전송합니다.
 - **자동 저장 경로**: 기본값은 OS의 `사진/FourCutStudio` 폴더이며, 1단계 **[장비 테스트] → 저장 폴더 변경**에서 네이티브 폴더 선택기로 원하는 폴더를 지정할 수 있습니다.
 - **QR 다운로드 연동**: 외부 인터넷에 연결된 별도 PC에서 `/qr-server`를 실행한 뒤, 1단계 **[장비 테스트] → QR 다운로드 서버 연동**에 공개 HTTPS URL을 입력하면 데스크톱 앱에서도 즉시 QR 다운로드가 동작합니다.
+
+---
+
+## 5. GitHub Actions 자동 빌드 & 릴리즈 (Windows / macOS)
+
+`.github/workflows/release.yml` 워크플로우가 포함되어 있어, 로컬에 Windows/macOS를 모두 갖추지 않아도 GitHub에서 자동으로 설치 파일을 빌드하고 **GitHub Releases**에 업로드할 수 있습니다.
+
+### 생성되는 설치 파일
+- **Windows (64-bit)**: `.exe` (NSIS 설치 파일), `.msi`
+- **macOS (Apple Silicon — M1/M2/M3/M4)**: `*_aarch64.dmg`
+- **macOS (Intel Mac)**: `*_x64.dmg`
+
+### 실행 방법 1 — 버전 태그 푸시 (자동 릴리즈)
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+`v*` 형식의 태그를 푸시하면 3개 타깃(Windows x64, macOS Apple Silicon, macOS Intel)이 병렬로 빌드되어 해당 태그의 GitHub Release에 자동 첨부됩니다.
+
+### 실행 방법 2 — GitHub 웹에서 수동 실행
+1. GitHub 저장소의 **Actions** 탭 → **Release Desktop App (Windows & macOS)** 선택
+2. **Run workflow** 클릭 후 필요 시 태그명(`v0.1.0`)과 초안(Draft) 여부를 지정하여 실행
+
+### (선택) macOS 공증/코드 서명 Secrets
+코드 서명 없이도 정상 빌드·실행 가능하며, 추후 Apple Developer 인증서를 연동하려면 저장소 **Settings → Secrets and variables → Actions**에 `APPLE_SIGNING_IDENTITY`, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`를 등록하면 자동 반영됩니다.
+

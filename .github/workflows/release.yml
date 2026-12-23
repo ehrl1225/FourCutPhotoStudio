@@ -1,0 +1,218 @@
+name: Release Desktop App (Windows & macOS)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: '릴리즈 태그 이름 (비워두면 tauri.conf.json 버전 사용, 예: v0.1.0)'
+        required: false
+        default: ''
+        type: string
+      release_draft:
+        description: '초안(Draft) 릴리즈로 생성 (검토 후 수동 게시)'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  resolve-version:
+    name: Resolve Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      tag_name: ${{ steps.resolve.outputs.tag_name }}
+      app_version: ${{ steps.resolve.outputs.app_version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag & version
+        id: resolve
+        shell: bash
+        run: |
+          CONFIG_VERSION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json', 'utf8')).version)")
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${{ github.ref_name }}"
+          elif [ -n "${{ inputs.tag_name }}" ]; then
+            TAG="${{ inputs.tag_name }}"
+          else
+            TAG="v${CONFIG_VERSION}"
+          fi
+
+          STRIPPED="${TAG#v}"
+          if [[ "$STRIPPED" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            APP_VERSION="$STRIPPED"
+          else
+            APP_VERSION="$CONFIG_VERSION"
+          fi
+
+          echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
+          echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Resolved Tag: $TAG (App Version: $APP_VERSION)"
+
+  build-desktop:
+    name: Build (${{ matrix.label }})
+    needs: resolve-version
+    runs-on: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: 'Windows x64'
+            platform: 'windows-latest'
+            rust_target: 'x86_64-pc-windows-msvc'
+            bundle_path: 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle'
+            artifact_name: 'fourcut-studio-windows-x64'
+          - label: 'macOS Apple Silicon'
+            platform: 'macos-latest'
+            rust_target: 'aarch64-apple-darwin'
+            bundle_path: 'src-tauri/target/aarch64-apple-darwin/release/bundle'
+            artifact_name: 'fourcut-studio-macos-arm64'
+          - label: 'macOS Intel'
+            platform: 'macos-latest'
+            rust_target: 'x86_64-apple-darwin'
+            bundle_path: 'src-tauri/target/x86_64-apple-darwin/release/bundle'
+            artifact_name: 'fourcut-studio-macos-x64'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Sync Tauri app version with release tag
+        env:
+          APP_VERSION: ${{ needs.resolve-version.outputs.app_version }}
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const ver = process.env.APP_VERSION;
+            const confPath = "src-tauri/tauri.conf.json";
+            const conf = JSON.parse(fs.readFileSync(confPath, "utf8"));
+            conf.version = ver;
+            fs.writeFileSync(confPath, JSON.stringify(conf, null, 2) + "\n");
+          '
+
+      - name: Build Tauri desktop bundles
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npm run tauri -- build --target ${{ matrix.rust_target }}
+
+      - name: Collect built installers
+        shell: bash
+        run: |
+          shopt -s nullglob
+          mkdir -p release-assets
+          BUNDLE_DIR="${{ matrix.bundle_path }}"
+
+          for f in \
+            "$BUNDLE_DIR"/nsis/*.exe \
+            "$BUNDLE_DIR"/msi/*.msi \
+            "$BUNDLE_DIR"/dmg/*.dmg
+          do
+            cp "$f" release-assets/
+          done
+
+          ls -la release-assets/
+          COUNT=$(find release-assets -maxdepth 1 -type f | wc -l)
+          if [ "$COUNT" -eq 0 ]; then
+            echo "No installer files were generated in $BUNDLE_DIR"
+            exit 1
+          fi
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [resolve-version, build-desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all built installers
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: fourcut-studio-*
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -la release-assets/
+
+      - name: Create or update GitHub Release with installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ needs.resolve-version.outputs.tag_name }}
+          IS_DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.release_draft || 'false' }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          FILES=(release-assets/*)
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "No release assets found to publish."
+            exit 1
+          fi
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            echo "Release $TAG_NAME already exists — uploading updated installers."
+            gh release upload "$TAG_NAME" "${FILES[@]}" --clobber
+            exit 0
+          fi
+
+          DRAFT_FLAG=""
+          if [ "$IS_DRAFT" = "true" ]; then
+            DRAFT_FLAG="--draft"
+          fi
+
+          NOTES=$(cat <<'EOF'
+          ## 네컷 스튜디오 (FourCut Studio) 데스크톱 릴리즈
+
+          ### 설치 파일 안내
+          - **Windows (64-bit)**: `*-setup.exe` (NSIS 설치 파일) 또는 `*.msi`
+          - **macOS (Apple Silicon — M1/M2/M3/M4)**: `*_aarch64.dmg`
+          - **macOS (Intel Mac)**: `*_x64.dmg`
+
+          ### 최초 실행 안내 (코드 서명 미적용 빌드)
+          - **Windows**: SmartScreen 경고가 표시되면 **추가 정보 → 실행**을 클릭하세요.
+          - **macOS**: 앱을 `응용 프로그램` 폴더로 복사한 뒤 최초 실행 시 **우클릭 → 열기**를 선택하거나, 터미널에서 `xattr -cr "/Applications/FourCut Studio.app"`을 실행하세요.
+          EOF
+          )
+
+          gh release create "$TAG_NAME" "${FILES[@]}" \
+            --title "네컷 스튜디오 ${TAG_NAME}" \
+            --notes "$NOTES" \
+            --target "${{ github.sha }}" \
+            $DRAFT_FLAG

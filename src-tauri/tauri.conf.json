@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "네컷 스튜디오",
+  "productName": "FourCut Studio",
   "version": "0.1.0",
   "identifier": "com.fourcut.studio.desktop",
   "build": {
