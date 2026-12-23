@@ -73,11 +73,6 @@ jobs:
             rust_target: 'aarch64-apple-darwin'
             bundle_path: 'src-tauri/target/aarch64-apple-darwin/release/bundle'
             artifact_name: 'fourcut-studio-macos-arm64'
-          - label: 'macOS Intel'
-            platform: 'macos-latest'
-            rust_target: 'x86_64-apple-darwin'
-            bundle_path: 'src-tauri/target/x86_64-apple-darwin/release/bundle'
-            artifact_name: 'fourcut-studio-macos-x64'
 
     steps:
       - name: Checkout repository
@@ -116,13 +111,6 @@ jobs:
           '
 
       - name: Build Tauri desktop bundles
-        env:
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: npm run tauri -- build --target ${{ matrix.rust_target }}
 
       - name: Collect built installers
