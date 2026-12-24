@@ -68,11 +68,6 @@ jobs:
             rust_target: 'x86_64-pc-windows-msvc'
             bundle_path: 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle'
             artifact_name: 'fourcut-studio-windows-x64'
-          - label: 'macOS Apple Silicon'
-            platform: 'macos-latest'
-            rust_target: 'aarch64-apple-darwin'
-            bundle_path: 'src-tauri/target/aarch64-apple-darwin/release/bundle'
-            artifact_name: 'fourcut-studio-macos-arm64'
 
     steps:
       - name: Checkout repository
