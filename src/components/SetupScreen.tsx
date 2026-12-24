@@ -13,6 +13,7 @@ import {
   QrCode,
   RefreshCw,
   SlidersHorizontal,
+  Sun,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -173,8 +174,14 @@ export function SetupScreen({
       await onRunTestPrint(sheet);
       setTestPrintFeedback(
         printSettings.driver === 'browser'
-          ? '브라우저 4×6 인쇄 대화상자를 열었습니다.'
-          : '테스트 시트가 비동기 출력 대기열에 등록되었습니다.'
+          ? '운영체제 시스템 인쇄 창을 열었습니다. 프린터와 드라이버 설정을 선택한 뒤 인쇄하세요.'
+          : printSettings.printerId === 'win:photos-app'
+            ? 'Windows 사진 앱으로 테스트 시트를 열었습니다. 사진 앱에서 Ctrl+P를 눌러 인쇄해보세요.'
+            : printSettings.printerId === 'win:os-print-dialog'
+              ? 'Windows 기본 인쇄 대화상자를 열었습니다. [기본 설정]에서 프린터 드라이버 앱을 확인한 뒤 인쇄하세요.'
+              : printSettings.printerId === 'mac:preview-app'
+                ? 'macOS 미리보기 앱으로 테스트 시트를 열었습니다. Cmd+P를 눌러 인쇄해보세요.'
+                : 'Windows 사진 인쇄 창을 열었습니다. 프린터·용지·드라이버 옵션을 확인한 뒤 인쇄하세요.'
       );
     } catch (err) {
       setTestPrintFeedback(
@@ -348,6 +355,7 @@ export function SetupScreen({
                 stream={camera.stream}
                 mirror={cameraConfig.mirror}
                 crop={cameraConfig.crop}
+                brightness={cameraConfig.brightness}
                 fallbackResolution={camera.actualResolution}
                 viewMode={cropPreviewMode}
                 onVideoDimensions={setMeasuredVideoDims}
@@ -400,6 +408,42 @@ export function SetupScreen({
             {/* Shutter flash overlay */}
             {shutterFlash && (
               <div className="animate-shutter-flash pointer-events-none absolute inset-0 bg-white" />
+            )}
+          </div>
+
+          {/* Live Camera Brightness Control */}
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-[#0B0B0D] px-4 py-3">
+            <div className="flex items-center gap-2">
+              <Sun className="h-4 w-4 text-zinc-300" />
+              <span className="text-xs font-semibold text-white whitespace-nowrap">
+                촬영 밝기 조절
+              </span>
+            </div>
+            <input
+              type="range"
+              min={-40}
+              max={40}
+              step={2}
+              value={cameraConfig.brightness}
+              onChange={(e) =>
+                onUpdateCameraConfig({ brightness: Number(e.target.value) })
+              }
+              aria-label="카메라 촬영 밝기 조절"
+              className="min-w-[140px] flex-1 accent-rose-600"
+            />
+            <span className="w-12 text-right font-mono text-xs font-semibold text-zinc-200 tabular-nums">
+              {cameraConfig.brightness > 0
+                ? `+${cameraConfig.brightness}%`
+                : `${cameraConfig.brightness}%`}
+            </span>
+            {cameraConfig.brightness !== 0 && (
+              <button
+                type="button"
+                onClick={() => onUpdateCameraConfig({ brightness: 0 })}
+                className="rounded border border-white/15 px-2 py-1 text-[11px] text-zinc-300 transition-colors hover:bg-white/10 whitespace-nowrap"
+              >
+                초기화
+              </button>
             )}
           </div>
 
@@ -612,9 +656,9 @@ export function SetupScreen({
           <div className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#141418] p-6">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-semibold text-white">프린터 연동 및 출력 테스트</h2>
+                <h2 className="text-base font-semibold text-white">운영체제 인쇄 창 설정 및 테스트</h2>
                 <p className="mt-0.5 text-xs text-zinc-400">
-                  비동기 스풀러로 출력 중에도 다음 손님 촬영이 가능합니다
+                  앱에서 바로 출력하지 않고 OS 인쇄 창을 띄워 설치된 프린터 드라이버 설정으로 출력합니다
                 </p>
               </div>
               <button
@@ -623,12 +667,12 @@ export function SetupScreen({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-white/10 whitespace-nowrap"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                검색
+                새로고침
               </button>
             </div>
 
             <label className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-zinc-400">연결된 프린터 선택</span>
+              <span className="text-xs font-medium text-zinc-400">인쇄 창 방식 선택</span>
               <select
                 value={printSettings.printerId}
                 onChange={(e) => handlePrinterSelect(e.target.value)}
@@ -640,49 +684,13 @@ export function SetupScreen({
                   </option>
                 ))}
               </select>
-              <span className="text-[11px] text-zinc-500">
+              <span className="text-[11px] leading-relaxed text-zinc-400">
                 {printers.find((p) => p.id === printSettings.printerId)?.note ||
-                  '선택된 프린터로 4×6 포토 이미지를 전송합니다.'}
+                  '운영체제 인쇄 창을 열어 프린터와 드라이버 옵션을 확인한 뒤 출력합니다.'}
               </span>
             </label>
 
-            <div className="grid grid-cols-2 gap-3">
-              <label className="flex flex-col gap-1.5">
-                <span className="text-xs font-medium text-zinc-400">용지 크기</span>
-                <select
-                  value={printSettings.paperSize}
-                  onChange={(e) =>
-                    onUpdatePrintSettings({
-                      paperSize: e.target.value as PaperSize,
-                    })
-                  }
-                  className="rounded-lg border border-white/15 bg-[#0B0B0D] px-3 py-2 text-sm text-white focus:border-rose-500 focus:outline-none"
-                >
-                  <option value="4x6">4×6 인치 (10×15cm)</option>
-                  <option value="2x6-double">2×6 인치 2매 분할</option>
-                  <option value="a4">A4 용지</option>
-                </select>
-              </label>
-
-              <label className="flex flex-col gap-1.5">
-                <span className="text-xs font-medium text-zinc-400">기본 출력 매수</span>
-                <select
-                  value={printSettings.copies}
-                  onChange={(e) =>
-                    onUpdatePrintSettings({ copies: Number(e.target.value) || 1 })
-                  }
-                  className="rounded-lg border border-white/15 bg-[#0B0B0D] px-3 py-2 text-sm text-white focus:border-rose-500 focus:outline-none tabular-nums"
-                >
-                  {[1, 2, 3, 4].map((n) => (
-                    <option key={n} value={n}>
-                      {n}매
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <div className="grid grid-cols-2 items-center gap-3 pt-1">
+            <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2 sm:items-center">
               <label className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
                 <input
                   type="checkbox"
@@ -692,7 +700,7 @@ export function SetupScreen({
                   }
                   className="h-4 w-4 accent-rose-600"
                 />
-                여백 없이 꽉 채워 인쇄
+                기본 인쇄 창 여백 0으로 전달
               </label>
 
               <label className="flex flex-col gap-1">
@@ -726,7 +734,7 @@ export function SetupScreen({
                 className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-white px-4 py-2.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-zinc-200 disabled:opacity-50 whitespace-nowrap"
               >
                 <Printer className="h-4 w-4" />
-                {isPrintingTest ? '테스트 시트 전송 중...' : '테스트 시트 출력'}
+                {isPrintingTest ? '인쇄 창 여는 중...' : '테스트 시트 인쇄 창 열기'}
               </button>
             </div>
 

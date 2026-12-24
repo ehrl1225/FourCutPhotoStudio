@@ -297,7 +297,7 @@ export function FrameSelectScreen({
       {/* Bottom Shoot Options & Primary CTA Bar */}
       <div className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-[#141418] px-6 py-4">
         <div className="flex flex-wrap items-center gap-5">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span className="text-xs font-medium text-zinc-400 whitespace-nowrap">
               카운트다운
             </span>
@@ -306,14 +306,16 @@ export function FrameSelectScreen({
                 [
                   { value: 3, label: '3초' },
                   { value: 5, label: '5초' },
-                  { value: 0, label: '수동 셔터' },
+                  { value: 7, label: '7초' },
+                  { value: 10, label: '10초' },
+                  { value: 0, label: '수동' },
                 ] as const
               ).map((opt) => (
                 <button
                   key={opt.value}
                   type="button"
                   onClick={() => onUpdateCameraConfig({ countdownSeconds: opt.value })}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                     cameraConfig.countdownSeconds === opt.value
                       ? 'bg-[#1F1F27] text-white'
                       : 'text-zinc-400 hover:text-zinc-200'
@@ -323,6 +325,23 @@ export function FrameSelectScreen({
                 </button>
               ))}
             </div>
+            <label className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0B0B0D] px-2.5 py-1 text-xs text-zinc-300">
+              <span className="text-[11px] text-zinc-400 whitespace-nowrap">직접 입력</span>
+              <input
+                type="number"
+                min={0}
+                max={30}
+                step={1}
+                value={cameraConfig.countdownSeconds}
+                onChange={(e) => {
+                  const nextVal = Math.max(0, Math.min(30, Math.round(Number(e.target.value) || 0)));
+                  onUpdateCameraConfig({ countdownSeconds: nextVal });
+                }}
+                aria-label="카운트다운 초 직접 입력"
+                className="w-11 bg-transparent text-right font-mono text-xs font-semibold text-white tabular-nums focus:outline-none"
+              />
+              <span className="text-[11px] text-zinc-400">초</span>
+            </label>
           </div>
 
           <button

@@ -12,6 +12,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Sun,
 } from 'lucide-react';
 import type { CameraConfig, FrameDefinition, FrameOverlay } from '../types';
 import type { UseCameraResult } from '../hooks/useCamera';
@@ -289,6 +290,17 @@ export function CaptureScreen({
                   <span>여백 자름 {formatCropSummary(cameraConfig.crop)}</span>
                 </>
               )}
+              {cameraConfig.brightness !== 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    밝기{' '}
+                    {cameraConfig.brightness > 0
+                      ? `+${cameraConfig.brightness}%`
+                      : `${cameraConfig.brightness}%`}
+                  </span>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -361,6 +373,7 @@ export function CaptureScreen({
                 stream={camera.stream}
                 mirror={cameraConfig.mirror}
                 crop={cameraConfig.crop}
+                brightness={cameraConfig.brightness}
                 fallbackResolution={camera.actualResolution}
                 viewMode="cropped"
               />
@@ -516,6 +529,40 @@ export function CaptureScreen({
               >
                 <Camera className="h-4 w-4" />
                 즉시 촬영
+              </button>
+            )}
+          </div>
+
+          {/* Live Capture Brightness Slider right under viewfinder */}
+          <div className="mt-4 flex w-full max-w-[460px] items-center gap-3 rounded-xl border border-white/10 bg-[#0B0B0D] px-4 py-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-300 whitespace-nowrap">
+              <Sun className="h-3.5 w-3.5 text-zinc-300" />
+              <span>촬영 밝기</span>
+            </div>
+            <input
+              type="range"
+              min={-40}
+              max={40}
+              step={2}
+              value={cameraConfig.brightness}
+              onChange={(e) =>
+                onUpdateCameraConfig({ brightness: Number(e.target.value) })
+              }
+              aria-label="촬영 화면 밝기 조절"
+              className="flex-1 accent-rose-600"
+            />
+            <span className="w-11 text-right font-mono text-xs font-semibold text-white tabular-nums">
+              {cameraConfig.brightness > 0
+                ? `+${cameraConfig.brightness}%`
+                : `${cameraConfig.brightness}%`}
+            </span>
+            {cameraConfig.brightness !== 0 && (
+              <button
+                type="button"
+                onClick={() => onUpdateCameraConfig({ brightness: 0 })}
+                className="rounded border border-white/15 px-2 py-0.5 text-[11px] text-zinc-300 transition-colors hover:bg-white/10 whitespace-nowrap"
+              >
+                0%
               </button>
             )}
           </div>

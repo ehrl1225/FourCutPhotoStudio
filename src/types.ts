@@ -49,16 +49,19 @@ export interface CameraConfig {
   deviceId: string;
   resolution: 'fhd' | 'hd' | 'uhd';
   mirror: boolean;
-  countdownSeconds: 3 | 5 | 0; // 0 = 수동 셔터
+  countdownSeconds: number; // 0 = 수동 셔터, 1..30초
   soundEnabled: boolean;
   useVirtualTestCamera: boolean;
   crop: CameraCrop;
+  brightness: number; // -40 .. +40 (%)
 }
+
+export type PrinterDriver = 'cups' | 'windows' | 'win-dialog' | 'browser' | 'simulator';
 
 export interface PrinterDevice {
   id: string;
   name: string;
-  driver: 'cups' | 'windows' | 'browser' | 'simulator';
+  driver: PrinterDriver;
   status: 'ready' | 'busy' | 'offline';
   isDefault: boolean;
   note: string;
@@ -67,7 +70,7 @@ export interface PrinterDevice {
 export interface PrintSettings {
   printerId: string;
   printerName: string;
-  driver: 'cups' | 'windows' | 'browser' | 'simulator';
+  driver: PrinterDriver;
   paperSize: PaperSize;
   copies: number;
   borderless: boolean;

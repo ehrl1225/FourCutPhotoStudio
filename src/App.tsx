@@ -18,7 +18,12 @@ import {
   saveFrameUpdate,
 } from './data/frames';
 import { useCamera } from './hooks/useCamera';
-import { DEFAULT_CAMERA_CROP, normalizeCameraCrop } from './utils/cameraCrop';
+import {
+  DEFAULT_CAMERA_CROP,
+  normalizeCameraCrop,
+  sanitizeCameraBrightness,
+  sanitizeCountdownSeconds,
+} from './utils/cameraCrop';
 import {
   writeDataUrlToDirectory,
   type LocalDirectoryHandle,
@@ -32,6 +37,7 @@ import {
   getPrintJobsBridge,
   getRuntimeKind,
   listArchivedSessionsBridge,
+  openPhotosFolderBridge,
   pickSaveFolderBridge,
   retryPrintJobBridge,
   setFullscreenStateBridge,
@@ -65,6 +71,7 @@ function loadStoredCameraConfig(): CameraConfig {
     soundEnabled: true,
     useVirtualTestCamera: false,
     crop: { ...DEFAULT_CAMERA_CROP },
+    brightness: 0,
   };
   try {
     const raw = localStorage.getItem(CAMERA_SETTINGS_KEY);
@@ -73,7 +80,9 @@ function loadStoredCameraConfig(): CameraConfig {
       return {
         ...fallback,
         ...parsed,
+        countdownSeconds: sanitizeCountdownSeconds(parsed.countdownSeconds),
         crop: normalizeCameraCrop(parsed.crop),
+        brightness: sanitizeCameraBrightness(parsed.brightness),
       };
     }
   } catch {
@@ -113,27 +122,19 @@ export default function App() {
 
   const [printers, setPrinters] = useState<PrinterDevice[]>([
     {
-      id: 'virtual:async-spooler',
-      name: '로컬 비동기 스풀러 (테스트 / 파일 저장)',
-      driver: 'simulator',
-      status: 'ready',
-      isDefault: true,
-      note: '연결된 물리 프린터 없이 비동기 출력 대기열을 테스트합니다',
-    },
-    {
       id: 'browser:dialog',
-      name: '시스템 인쇄 대화상자 (4×6 인치)',
+      name: '운영체제 시스템 인쇄 창 (미리보기 · 4×6 인치)',
       driver: 'browser',
       status: 'ready',
-      isDefault: false,
-      note: '인쇄 창으로 4×6 포토 프린터에 직접 출력합니다',
+      isDefault: true,
+      note: '운영체제 인쇄 창을 열어 설치된 프린터와 드라이버 설정을 선택한 뒤 출력합니다',
     },
   ]);
 
   const [printSettings, setPrintSettings] = useState<PrintSettings>({
-    printerId: 'virtual:async-spooler',
-    printerName: '로컬 비동기 스풀러 (테스트 / 파일 저장)',
-    driver: 'simulator',
+    printerId: 'browser:dialog',
+    printerName: '운영체제 시스템 인쇄 창 (미리보기 · 4×6 인치)',
+    driver: 'browser',
     paperSize: '4x6',
     copies: 1,
     borderless: true,
@@ -164,6 +165,7 @@ export default function App() {
   const [browserPrintImage, setBrowserPrintImage] = useState<string | null>(null);
 
   const lastArchivedFinalRef = useRef<string>('');
+  const hasUserPickedPrinterRef = useRef<boolean>(false);
 
   // Keep camera active on Setup and Capture screens
   const cameraActive = step === 'setup' || step === 'capture';
@@ -207,7 +209,15 @@ export default function App() {
       const next: CameraConfig = {
         ...prev,
         ...patch,
+        countdownSeconds:
+          patch.countdownSeconds !== undefined
+            ? sanitizeCountdownSeconds(patch.countdownSeconds)
+            : sanitizeCountdownSeconds(prev.countdownSeconds),
         crop: patch.crop ? normalizeCameraCrop(patch.crop) : normalizeCameraCrop(prev.crop),
+        brightness:
+          patch.brightness !== undefined
+            ? sanitizeCameraBrightness(patch.brightness)
+            : sanitizeCameraBrightness(prev.brightness),
       };
       try {
         localStorage.setItem(CAMERA_SETTINGS_KEY, JSON.stringify(next));
@@ -231,6 +241,9 @@ export default function App() {
   }, []);
 
   const updatePrintSettings = useCallback((patch: Partial<PrintSettings>) => {
+    if (patch.printerId) {
+      hasUserPickedPrinterRef.current = true;
+    }
     setPrintSettings((prev) => ({ ...prev, ...patch }));
   }, []);
 
@@ -247,7 +260,7 @@ export default function App() {
           const exists = data.printers.some(
             (p: PrinterDevice) => p.id === prev.printerId
           );
-          if (exists) return prev;
+          if (hasUserPickedPrinterRef.current && exists) return prev;
           return {
             ...prev,
             printerId: preferred.id,
@@ -327,6 +340,12 @@ export default function App() {
     ) => {
       if (printSettings.driver === 'browser') {
         setBrowserPrintImage(imageDataUrl);
+        await new Promise<void>((resolve) => {
+          const preloader = new Image();
+          preloader.onload = () => resolve();
+          preloader.onerror = () => resolve();
+          preloader.src = imageDataUrl;
+        });
         window.setTimeout(() => {
           window.print();
         }, 120);
@@ -716,6 +735,7 @@ export default function App() {
         photosDir={photosDir}
         onClose={() => setArchiveOpen(false)}
         onRefresh={() => void refreshArchive()}
+        onOpenFolder={(sid) => openPhotosFolderBridge(sid)}
         onReprintSession={(s) => void handleReprintArchivedSession(s)}
       />
 

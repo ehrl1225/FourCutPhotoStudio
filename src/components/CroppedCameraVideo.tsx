@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import type { CameraCrop } from '../types';
-import { getSafeCameraCrop, hasActiveCameraCrop } from '../utils/cameraCrop';
+import {
+  getCameraBrightnessCssFilter,
+  getSafeCameraCrop,
+  hasActiveCameraCrop,
+} from '../utils/cameraCrop';
 
 interface CroppedCameraVideoProps {
   videoRef: RefObject<HTMLVideoElement | null>;
   stream: MediaStream | null;
   mirror: boolean;
   crop: CameraCrop;
+  brightness?: number;
   fallbackResolution?: { width: number; height: number } | null;
   /**
    * 'cropped' = fills container with exact cropped area (WYSIWYG).
@@ -21,6 +26,7 @@ export function CroppedCameraVideo({
   stream,
   mirror,
   crop,
+  brightness = 0,
   fallbackResolution,
   viewMode = 'cropped',
   onVideoDimensions,
@@ -160,6 +166,12 @@ export function CroppedCameraVideo({
     };
   }
 
+  const brightnessFilter = getCameraBrightnessCssFilter(brightness);
+  const mergedVideoStyle: CSSProperties | undefined =
+    brightnessFilter !== 'none'
+      ? { ...(videoStyle ?? {}), filter: brightnessFilter }
+      : videoStyle;
+
   return (
     <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-black">
       <video
@@ -168,7 +180,7 @@ export function CroppedCameraVideo({
         playsInline
         muted
         className={videoClassName}
-        style={videoStyle}
+        style={mergedVideoStyle}
       />
 
       {guideOverlay && (

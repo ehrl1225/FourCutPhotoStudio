@@ -1,4 +1,13 @@
-import { Download, FolderOpen, Images, Printer, RefreshCw, X } from 'lucide-react';
+import { useState } from 'react';
+import {
+  Download,
+  ExternalLink,
+  FolderOpen,
+  Images,
+  Printer,
+  RefreshCw,
+  X,
+} from 'lucide-react';
 import type { ArchivedSession } from '../types';
 
 interface ArchiveDrawerProps {
@@ -7,6 +16,7 @@ interface ArchiveDrawerProps {
   photosDir: string;
   onClose: () => void;
   onRefresh: () => void;
+  onOpenFolder: (sessionId?: string) => Promise<string>;
   onReprintSession: (session: ArchivedSession) => void;
 }
 
@@ -16,9 +26,31 @@ export function ArchiveDrawer({
   photosDir,
   onClose,
   onRefresh,
+  onOpenFolder,
   onReprintSession,
 }: ArchiveDrawerProps) {
+  const [folderFeedback, setFolderFeedback] = useState<string | null>(null);
+  const [folderError, setFolderError] = useState<string | null>(null);
+
   if (!open) return null;
+
+  const handleOpenFolder = async (sessionId?: string) => {
+    setFolderError(null);
+    setFolderFeedback(null);
+    try {
+      const openedPath = await onOpenFolder(sessionId);
+      setFolderFeedback(
+        sessionId
+          ? `세션 폴더를 열었습니다: ${sessionId}/`
+          : `저장 폴더를 열었습니다: ${openedPath || photosDir}`
+      );
+      window.setTimeout(() => setFolderFeedback(null), 2600);
+    } catch (err) {
+      setFolderError(
+        err instanceof Error ? err.message : '저장 폴더를 여는 데 실패했습니다.'
+      );
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/65 backdrop-blur-xs">
@@ -27,14 +59,22 @@ export function ArchiveDrawer({
         className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-white/10 bg-[#141418]"
         aria-label="저장된 촬영 보관함"
       >
-        <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
+        <div className="flex items-center justify-between gap-3 border-b border-white/10 px-6 py-4">
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-white">자동 저장 보관함</h2>
             <p className="mt-0.5 truncate font-mono text-xs text-zinc-400" title={photosDir}>
               {photosDir || './saved_photos'}
             </p>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleOpenFolder()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-white/10 whitespace-nowrap"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              폴더 열기
+            </button>
             <button
               type="button"
               onClick={onRefresh}
@@ -54,6 +94,17 @@ export function ArchiveDrawer({
           </div>
         </div>
 
+        {(folderFeedback || folderError) && (
+          <div className="border-b border-white/10 px-5 py-2.5">
+            {folderFeedback && (
+              <p className="truncate text-xs text-emerald-300">{folderFeedback}</p>
+            )}
+            {folderError && (
+              <p className="text-xs leading-relaxed text-rose-300">{folderError}</p>
+            )}
+          </div>
+        )}
+
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
           {sessions.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-xl border border-white/10 bg-[#0B0B0D] px-6 py-16 text-center">
@@ -64,6 +115,14 @@ export function ArchiveDrawer({
               <p className="mt-1 text-xs text-zinc-500">
                 촬영 시 개별 1~4컷 원본과 최종 네컷 합성 이미지가 자동으로 폴더에 저장됩니다.
               </p>
+              <button
+                type="button"
+                onClick={() => void handleOpenFolder()}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/10 whitespace-nowrap"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                저장 폴더 바로 열기
+              </button>
             </div>
           ) : (
             sessions.map((session) => (
@@ -149,9 +208,19 @@ export function ArchiveDrawer({
                   ))}
                 </div>
 
-                <div className="mt-2.5 flex items-center gap-1.5 font-mono text-[11px] text-zinc-500">
-                  <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{session.sessionId}/</span>
+                <div className="mt-2.5 flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-zinc-500">
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{session.sessionId}/</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenFolder(session.sessionId)}
+                    className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-zinc-300 transition-colors hover:text-white whitespace-nowrap"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    이 폴더 열기
+                  </button>
                 </div>
               </div>
             ))

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -35,7 +35,7 @@ for (const dir of [PHOTOS_ROOT, PRINT_SPOOL_DIR, QR_SHARE_DIR]) {
 interface PrinterDevice {
   id: string;
   name: string;
-  driver: 'cups' | 'windows' | 'browser' | 'simulator';
+  driver: 'cups' | 'windows' | 'win-dialog' | 'browser' | 'simulator';
   status: 'ready' | 'busy' | 'offline';
   isDefault: boolean;
   note: string;
@@ -238,90 +238,244 @@ async function discoverSystemPrinters(): Promise<PrinterDevice[]> {
 
   cachedSystemPrinters = printers;
 
-  // Always offer non-blocking test spooler + browser print fallback
-  const result: PrinterDevice[] = [
-    ...printers,
-    {
-      id: 'virtual:async-spooler',
-      name: '로컬 비동기 스풀러 (테스트 / 파일 저장)',
-      driver: 'simulator',
-      status: 'ready',
-      isDefault: printers.length === 0,
-      note: '연결된 물리 프린터 없이 비동기 출력 대기열 및 PNG 스풀링을 테스트합니다',
-    },
-    {
-      id: 'browser:dialog',
-      name: '브라우저 인쇄 대화상자 (4×6 인치)',
-      driver: 'browser',
+  const detectedNames = printers.slice(0, 3).map((p) => p.name);
+  const detectedSuffix =
+    detectedNames.length > 0 ? ` (감지된 프린터: ${detectedNames.join(', ')})` : '';
+
+  const result: PrinterDevice[] = [];
+
+  if (process.platform === 'win32') {
+    result.push(
+      {
+        id: 'win:photo-print-wizard',
+        name: 'Windows 사진 인쇄 창 (사진 미리보기 · 드라이버 속성)',
+        driver: 'win-dialog',
+        status: 'ready',
+        isDefault: true,
+        note: `Windows 기본 '사진 인쇄' 창을 열어 프린터·용지·드라이버 옵션을 확인한 뒤 출력합니다${detectedSuffix}`,
+      },
+      {
+        id: 'win:os-print-dialog',
+        name: 'Windows 기본 인쇄 대화상자 (프린터 · 드라이버 기본 설정)',
+        driver: 'win-dialog',
+        status: 'ready',
+        isDefault: false,
+        note: `Windows 표준 인쇄 창을 띄워 [기본 설정]에서 설치된 프린터 드라이버 앱을 거쳐 출력합니다${detectedSuffix}`,
+      },
+      {
+        id: 'win:photos-app',
+        name: 'Windows 사진 앱으로 열기 (사진 앱에서 Ctrl+P 인쇄)',
+        driver: 'win-dialog',
+        status: 'ready',
+        isDefault: false,
+        note: 'Windows 사진 앱으로 완성본을 열어 확인한 뒤 Ctrl+P로 인쇄합니다',
+      }
+    );
+  } else if (process.platform === 'darwin') {
+    result.push({
+      id: 'mac:preview-app',
+      name: 'macOS 미리보기 앱으로 열기 (Cmd+P 인쇄)',
+      driver: 'win-dialog',
       status: 'ready',
       isDefault: false,
-      note: '브라우저 인쇄 창으로 4×6 포토 프린터에 직접 출력합니다',
-    },
-  ];
+      note: `macOS 미리보기 앱으로 완성본을 열어 Cmd+P 인쇄 창에서 출력합니다${detectedSuffix}`,
+    });
+  }
+
+  result.push({
+    id: 'browser:dialog',
+    name: '운영체제 시스템 인쇄 창 (미리보기 · 4×6 인치)',
+    driver: 'browser',
+    status: 'ready',
+    isDefault: process.platform !== 'win32',
+    note: `운영체제/브라우저 인쇄 창을 열어 프린터와 드라이버 설정을 선택한 뒤 출력합니다${detectedSuffix}`,
+  });
 
   return result;
 }
 
 async function dispatchJobToOsPrinter(job: PrintJob): Promise<void> {
-  if (job.printerId.startsWith('cups:')) {
-    const printerName = job.printerId.slice('cups:'.length);
-    const verified = cachedSystemPrinters.find(
-      (p) => p.driver === 'cups' && p.name === printerName
-    );
-    if (!verified) {
-      throw new Error('등록되지 않은 CUPS 프린터입니다.');
+  if (
+    job.printerId === 'win:photo-print-wizard' ||
+    job.printerId === 'win:os-print-dialog' ||
+    job.printerId === 'win:photos-app'
+  ) {
+    if (process.platform !== 'win32') {
+      throw new Error('Windows 인쇄 창은 Windows 환경에서만 사용할 수 있습니다.');
     }
-    const mediaMap: Record<string, string> = {
-      '4x6': '4x6',
-      '2x6-double': '4x6',
-      a4: 'A4',
-    };
-    const media = mediaMap[job.paperSize] || '4x6';
-    const args = [
-      '-d',
-      verified.name,
-      '-n',
-      String(job.copies),
-      '-o',
-      `media=${media}`,
-      '-o',
-      job.borderless ? 'fit-to-page' : 'scaling=96',
-      job.filePath,
-    ];
-    await execFileAsync('lp', args, { timeout: 15000 });
+    const mode =
+      job.printerId === 'win:os-print-dialog'
+        ? 'os-dialog'
+        : job.printerId === 'win:photos-app'
+          ? 'photos-app'
+          : 'wizard';
+    const psScript = `
+$ErrorActionPreference = 'Stop'
+$filePath = $env:FOURCUT_PRINT_FILE
+$mode = $env:FOURCUT_DIALOG_MODE
+$borderless = ($env:FOURCUT_BORDERLESS -eq '1')
+
+if (-not (Test-Path -LiteralPath $filePath)) {
+  throw '출력할 이미지 파일을 찾을 수 없습니다.'
+}
+
+function Convert-ToPrintJpeg([string]$srcPath) {
+  if ([System.IO.Path]::GetExtension($srcPath).ToLowerInvariant() -ne '.png') {
+    return $srcPath
+  }
+  try {
+    Add-Type -AssemblyName System.Drawing
+    $jpgPath = [System.IO.Path]::ChangeExtension($srcPath, '.jpg')
+    $srcImg = [System.Drawing.Image]::FromFile($srcPath)
+    try {
+      $bmp = New-Object System.Drawing.Bitmap($srcImg.Width, $srcImg.Height)
+      try {
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        try {
+          $g.Clear([System.Drawing.Color]::White)
+          $g.DrawImage($srcImg, 0, 0, $srcImg.Width, $srcImg.Height)
+        } finally {
+          $g.Dispose()
+        }
+        $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+        if ($null -ne $jpegCodec) {
+          $encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
+          $encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]98)
+          $bmp.Save($jpgPath, $jpegCodec, $encParams)
+        } else {
+          $bmp.Save($jpgPath, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+        }
+      } finally {
+        $bmp.Dispose()
+      }
+    } finally {
+      $srcImg.Dispose()
+    }
+    if (Test-Path -LiteralPath $jpgPath) {
+      return $jpgPath
+    }
+  } catch {
+    return $srcPath
+  }
+  return $srcPath
+}
+
+function Show-NativeOsPrintDialog([string]$imgPath, [bool]$isBorderless) {
+  Add-Type -AssemblyName System.Windows.Forms
+  Add-Type -AssemblyName System.Drawing
+  [System.Windows.Forms.Application]::EnableVisualStyles()
+
+  $img = [System.Drawing.Image]::FromFile($imgPath)
+  $doc = New-Object System.Drawing.Printing.PrintDocument
+  $dlg = New-Object System.Windows.Forms.PrintDialog
+  $owner = New-Object System.Windows.Forms.Form
+
+  try {
+    $doc.DocumentName = 'FourCut Studio Photo'
+    $doc.DefaultPageSettings.Landscape = $false
+    if ($isBorderless) {
+      $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
+    }
+    $doc.add_PrintPage({
+      param($sender, $e)
+      $e.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+      $e.Graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+      $bounds = if ($isBorderless) { $e.PageBounds } else { $e.MarginBounds }
+      $scaleX = $bounds.Width / $img.Width
+      $scaleY = $bounds.Height / $img.Height
+      $scale = [Math]::Min($scaleX, $scaleY)
+      $drawW = [int]([Math]::Round($img.Width * $scale))
+      $drawH = [int]([Math]::Round($img.Height * $scale))
+      $drawX = $bounds.Left + [int](($bounds.Width - $drawW) / 2)
+      $drawY = $bounds.Top + [int](($bounds.Height - $drawH) / 2)
+      $e.Graphics.DrawImage($img, $drawX, $drawY, $drawW, $drawH)
+      $e.HasMorePages = $false
+    })
+
+    $dlg.UseEXDialog = $true
+    $dlg.AllowSomePages = $false
+    $dlg.AllowSelection = $false
+    $dlg.AllowCurrentPage = $false
+    $dlg.Document = $doc
+
+    $owner.TopMost = $true
+    $owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+    $owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+    $owner.Opacity = 0
+    $owner.ShowInTaskbar = $false
+    $owner.Size = New-Object System.Drawing.Size(1, 1)
+    $owner.Show()
+    $owner.Activate()
+
+    $result = $dlg.ShowDialog($owner)
+    if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
+      $doc.Print()
+    }
+  } finally {
+    $owner.Close()
+    $owner.Dispose()
+    $dlg.Dispose()
+    $doc.Dispose()
+    $img.Dispose()
+  }
+}
+
+$printPath = Convert-ToPrintJpeg $filePath
+
+if ($mode -eq 'photos-app') {
+  Start-Process -FilePath $printPath
+  exit 0
+}
+
+if ($mode -eq 'os-dialog') {
+  Show-NativeOsPrintDialog $printPath $borderless
+  exit 0
+}
+
+$wizardOpened = $false
+try {
+  $wia = New-Object -ComObject WIA.CommonDialog
+  try {
+    $wia.ShowPhotoPrintingWizard($printPath)
+    $wizardOpened = $true
+  } catch {
+    $refPath = $printPath
+    $wia.ShowPhotoPrintingWizard([ref]$refPath)
+    $wizardOpened = $true
+  }
+} catch {
+  $wizardOpened = $false
+}
+
+if (-not $wizardOpened) {
+  Show-NativeOsPrintDialog $printPath $borderless
+}
+`;
+    await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-STA', '-Command', psScript],
+      {
+        timeout: 10 * 60 * 1000,
+        env: {
+          ...process.env,
+          FOURCUT_PRINT_FILE: job.filePath,
+          FOURCUT_DIALOG_MODE: mode,
+          FOURCUT_BORDERLESS: job.borderless ? '1' : '0',
+        },
+      }
+    );
     return;
   }
 
-  if (job.printerId.startsWith('windows:') || job.printerId.startsWith('win:')) {
-    const printerName = job.printerId.replace(/^(windows|win):/, '');
-    const verified = cachedSystemPrinters.find(
-      (p) => p.driver === 'windows' && p.name === printerName
-    );
-    if (!verified) {
-      throw new Error('등록되지 않은 Windows 프린터입니다.');
+  if (job.printerId === 'mac:preview-app') {
+    if (process.platform !== 'darwin') {
+      throw new Error('macOS 미리보기 앱은 macOS 환경에서만 사용할 수 있습니다.');
     }
-    // Use rundll32 / mspaint /pt safely via execFile without shell interpolation
-    for (let i = 0; i < job.copies; i++) {
-      await execFileAsync(
-        'mspaint.exe',
-        ['/pt', job.filePath, verified.name],
-        { timeout: 20000 }
-      );
-    }
+    await execFileAsync('open', ['-a', 'Preview', job.filePath], { timeout: 10000 });
     return;
   }
 
-  // Simulator / virtual async spooler: realistic non-blocking async print lifecycle
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  job.status = 'spooling';
-  job.progress = 35;
-  job.updatedAt = new Date().toISOString();
-  await sleep(900);
-
-  job.status = 'printing';
-  job.progress = 72;
-  job.updatedAt = new Date().toISOString();
-  await sleep(1600 * Math.min(job.copies, 3));
+  throw new Error('지원되는 운영체제 인쇄 창 방식을 선택해주세요.');
 }
 
 async function processPrintQueue(): Promise<void> {
@@ -420,6 +574,21 @@ async function createApp() {
         ? String(paperSize)
         : '4x6';
 
+      const requestedPrinterId = String(printerId || 'win:photo-print-wizard');
+      if (
+        ![
+          'win:photo-print-wizard',
+          'win:os-print-dialog',
+          'win:photos-app',
+          'mac:preview-app',
+        ].includes(requestedPrinterId)
+      ) {
+        res.status(400).json({
+          error: '지원되는 운영체제 인쇄 창 방식을 선택해주세요.',
+        });
+        return;
+      }
+
       const { buffer, ext } = decodeImageDataUrl(imageDataUrl);
       const jobId = `job_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
       const filename = `${jobId}.${ext}`;
@@ -431,8 +600,8 @@ async function createApp() {
         id: jobId,
         sessionId: safeSession,
         frameName: String(frameName).slice(0, 80),
-        printerId: String(printerId || 'virtual:async-spooler'),
-        printerName: String(printerName || '로컬 비동기 스풀러').slice(0, 100),
+        printerId: requestedPrinterId,
+        printerName: String(printerName || 'Windows 사진 인쇄 창').slice(0, 100),
         paperSize: safePaper,
         copies: safeCopies,
         borderless: Boolean(borderless),
@@ -638,6 +807,52 @@ async function createApp() {
       res.json({ sessions: sessions.slice(0, 40), photosDir: PHOTOS_ROOT });
     } catch {
       res.json({ sessions: [], photosDir: PHOTOS_ROOT });
+    }
+  });
+
+  app.post('/api/archive/open-folder', (req: Request, res: Response) => {
+    try {
+      const rawSessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+      let targetDir = PHOTOS_ROOT;
+      if (rawSessionId) {
+        if (!SAFE_ID_RE.test(rawSessionId)) {
+          res.status(400).json({ error: '올바르지 않은 세션 폴더 이름입니다.' });
+          return;
+        }
+        targetDir = assertContainedPath(PHOTOS_ROOT, path.join(PHOTOS_ROOT, rawSessionId));
+      }
+      if (!fs.existsSync(targetDir)) {
+        res.status(404).json({ error: '열려는 저장 폴더를 찾을 수 없습니다.' });
+        return;
+      }
+
+      if (process.platform === 'win32') {
+        const child = spawn('explorer.exe', [targetDir], { detached: true, stdio: 'ignore' });
+        child.unref();
+        res.json({ ok: true, path: targetDir });
+        return;
+      }
+      if (process.platform === 'darwin') {
+        const child = spawn('open', [targetDir], { detached: true, stdio: 'ignore' });
+        child.unref();
+        res.json({ ok: true, path: targetDir });
+        return;
+      }
+      if (process.env.DISPLAY || process.env.WAYLAND_DISPLAY) {
+        const child = spawn('xdg-open', [targetDir], { detached: true, stdio: 'ignore' });
+        child.unref();
+        res.json({ ok: true, path: targetDir });
+        return;
+      }
+
+      res.status(400).json({
+        error:
+          '현재 클라우드 웹 미리보기 환경에서는 PC 탐색기를 열 수 없습니다. Windows/macOS 데스크톱 앱에서 실행하면 저장 폴더가 바로 열립니다.',
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : '폴더를 여는 중 오류가 발생했습니다.',
+      });
     }
   });
 

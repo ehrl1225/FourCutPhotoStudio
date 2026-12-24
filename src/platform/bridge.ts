@@ -231,6 +231,24 @@ export async function listArchivedSessionsBridge(): Promise<{
   };
 }
 
+export async function openPhotosFolderBridge(sessionId?: string): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>('open_photos_folder', {
+      sessionId: sessionId || null,
+    });
+  }
+  const res = await fetch('/api/archive/open-folder', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionId: sessionId || '' }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || '저장 폴더를 열 수 없습니다.');
+  }
+  return String(data.path || '');
+}
+
 export async function pickSaveFolderBridge(): Promise<{
   nativePath?: string;
   browserHandle?: LocalDirectoryHandle | null;

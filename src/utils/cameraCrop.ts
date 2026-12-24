@@ -77,3 +77,21 @@ export function formatCropSummary(crop?: CameraCrop | null): string {
   if (c.right > 0) parts.push(`우${c.right}`);
   return parts.length > 0 ? `${parts.join('/')}px` : '';
 }
+
+export function sanitizeCameraBrightness(value?: number | null): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+  return Math.max(-40, Math.min(40, Math.round(value)));
+}
+
+export function getCameraBrightnessCssFilter(brightness?: number | null): string {
+  const b = sanitizeCameraBrightness(brightness);
+  if (b === 0) return 'none';
+  const factor = Math.max(0.55, Math.min(1.55, 1 + b / 100));
+  return `brightness(${factor.toFixed(2)})`;
+}
+
+export function sanitizeCountdownSeconds(value?: number | null): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 3;
+  return Math.max(0, Math.min(30, Math.round(value)));
+}
+

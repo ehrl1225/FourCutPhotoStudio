@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CameraConfig, CameraDeviceInfo } from '../types';
-import { getSafeCameraCrop } from '../utils/cameraCrop';
+import {
+  getCameraBrightnessCssFilter,
+  getSafeCameraCrop,
+} from '../utils/cameraCrop';
 import { drawVirtualStudioFrame } from '../utils/compositor';
 
 const RESOLUTION_MAP = {
@@ -192,6 +195,8 @@ export function useCamera(config: CameraConfig, active: boolean): UseCameraResul
 
   const captureSnapshot = useCallback(
     (videoEl: HTMLVideoElement | null, mirror: boolean): string | null => {
+      const brightnessFilter = getCameraBrightnessCssFilter(config.brightness);
+
       if (config.useVirtualTestCamera && virtualCanvasRef.current) {
         const src = virtualCanvasRef.current;
         const safe = getSafeCameraCrop(src.width, src.height, config.crop);
@@ -200,6 +205,9 @@ export function useCamera(config: CameraConfig, active: boolean): UseCameraResul
         out.height = safe.sh;
         const ctx = out.getContext('2d');
         if (!ctx) return null;
+        if (brightnessFilter !== 'none') {
+          ctx.filter = brightnessFilter;
+        }
         if (mirror) {
           ctx.translate(out.width, 0);
           ctx.scale(-1, 1);
@@ -219,6 +227,9 @@ export function useCamera(config: CameraConfig, active: boolean): UseCameraResul
       const ctx = out.getContext('2d');
       if (!ctx) return null;
 
+      if (brightnessFilter !== 'none') {
+        ctx.filter = brightnessFilter;
+      }
       if (mirror) {
         ctx.translate(out.width, 0);
         ctx.scale(-1, 1);
@@ -226,7 +237,7 @@ export function useCamera(config: CameraConfig, active: boolean): UseCameraResul
       ctx.drawImage(videoEl, safe.sx, safe.sy, safe.sw, safe.sh, 0, 0, safe.sw, safe.sh);
       return out.toDataURL('image/jpeg', 0.95);
     },
-    [config.crop, config.useVirtualTestCamera]
+    [config.brightness, config.crop, config.useVirtualTestCamera]
   );
 
   return {

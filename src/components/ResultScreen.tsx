@@ -126,8 +126,14 @@ export function ResultScreen({
       await onStartPrint(compositeUrl, printSettings.copies);
       setPrintQueuedBanner(
         printSettings.driver === 'browser'
-          ? '브라우저 4×6 인쇄 창이 열렸습니다.'
-          : `${printSettings.printerName}에 ${printSettings.copies}매 비동기 출력을 시작했습니다. 인쇄가 끝날 때까지 기다리지 않고 바로 다음 촬영을 시작할 수 있습니다.`
+          ? '운영체제 인쇄 창을 열었습니다. 프린터와 드라이버 설정을 확인하고 인쇄를 눌러주세요.'
+          : printSettings.printerId === 'win:photos-app'
+            ? 'Windows 사진 앱으로 완성본을 열었습니다. 사진 앱에서 Ctrl+P를 눌러 인쇄한 뒤 바로 다음 촬영을 진행할 수 있습니다.'
+            : printSettings.printerId === 'win:os-print-dialog'
+              ? 'Windows 기본 인쇄 대화상자를 열었습니다. 프린터를 선택하고 [기본 설정]에서 드라이버 앱 옵션을 확인한 뒤 인쇄를 눌러주세요.'
+              : printSettings.printerId === 'mac:preview-app'
+                ? 'macOS 미리보기 앱으로 완성본을 열었습니다. Cmd+P를 눌러 인쇄해주세요.'
+                : 'Windows 사진 인쇄 창을 열었습니다. 프린터·용지·드라이버 속성을 확인하고 인쇄를 눌러주세요. 앱은 멈추지 않아 바로 다음 촬영이 가능합니다.'
       );
     } catch (err) {
       setPrintError(
@@ -326,10 +332,9 @@ export function ResultScreen({
           <div className="rounded-2xl border border-white/10 bg-[#141418] p-6">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-base font-semibold text-white">프린터 출력</h2>
+                <h2 className="text-base font-semibold text-white">프린터 출력 (OS 인쇄 창)</h2>
                 <p className="mt-1 text-xs text-zinc-400">
-                  {printSettings.printerName} · {printSettings.paperSize.toUpperCase()} ·{' '}
-                  {printSettings.borderless ? '여백 없음' : '여백 맞춤'}
+                  {printSettings.printerName}
                 </p>
               </div>
               <button
@@ -337,30 +342,19 @@ export function ResultScreen({
                 onClick={onOpenPrintQueue}
                 className="text-xs font-medium text-zinc-300 underline-offset-4 hover:text-white hover:underline whitespace-nowrap"
               >
-                출력 대기열 보기
+                인쇄 기록 보기
               </button>
             </div>
 
-            {/* Copies selector */}
-            <div className="mt-5 flex items-center justify-between gap-4">
-              <span className="text-xs font-medium text-zinc-300">출력 매수</span>
-              <div className="flex items-center gap-1.5">
-                {[1, 2, 3, 4].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => onUpdatePrintSettings({ copies: n })}
-                    className={`h-9 w-12 rounded-lg border font-mono text-sm font-semibold tabular-nums transition-colors ${
-                      printSettings.copies === n
-                        ? 'border-rose-500 bg-rose-500/15 text-white'
-                        : 'border-white/15 bg-[#0B0B0D] text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    {n}매
-                  </button>
-                ))}
-              </div>
-            </div>
+            <p className="mt-4 rounded-xl border border-white/10 bg-[#0B0B0D] px-3.5 py-2.5 text-xs leading-relaxed text-zinc-300">
+              {printSettings.driver === 'browser'
+                ? '버튼을 누르면 운영체제 인쇄 창이 열립니다. 프린터·드라이버 설정(시스템 대화상자)·용지·매수를 직접 확인한 뒤 인쇄하세요.'
+                : printSettings.printerId === 'win:photos-app'
+                  ? 'Windows 사진 앱으로 고화질 완성본이 열립니다. 사진 앱에서 Ctrl+P를 눌러 프린터와 드라이버 설정을 확인해 인쇄하세요.'
+                  : printSettings.printerId === 'win:os-print-dialog'
+                    ? 'Windows 표준 인쇄 창이 열립니다. 프린터 선택 후 [기본 설정]을 눌러 설치된 프린터 드라이버 앱에서 옵션을 정하고 인쇄하세요.'
+                    : 'Windows 기본 사진 인쇄 창이 열립니다. 프린터·용지·옵션(프린터 속성)·매수를 직접 확인한 뒤 인쇄 버튼을 눌러주세요.'}
+            </p>
 
             <button
               type="button"
@@ -374,8 +368,16 @@ export function ResultScreen({
                 <Printer className="h-4 w-4" />
               )}
               {isDispatchingPrint
-                ? '프린터 전송 중...'
-                : `프린터 출력 시작 (${printSettings.copies}매)`}
+                ? '운영체제 인쇄 창 여는 중...'
+                : printSettings.driver === 'browser'
+                  ? '운영체제 인쇄 창 열기'
+                  : printSettings.printerId === 'win:photos-app'
+                    ? 'Windows 사진 앱에서 열기 (Ctrl+P 인쇄)'
+                    : printSettings.printerId === 'win:os-print-dialog'
+                      ? 'Windows 인쇄 대화상자 열기 (드라이버 설정)'
+                      : printSettings.printerId === 'mac:preview-app'
+                        ? 'macOS 미리보기 앱으로 열기 (Cmd+P 인쇄)'
+                        : 'Windows 사진 인쇄 창 열기'}
             </button>
 
             {printQueuedBanner && (

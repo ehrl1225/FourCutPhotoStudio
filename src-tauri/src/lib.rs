@@ -225,6 +225,18 @@ fn is_blocked_external_host(url: &Url) -> bool {
 }
 
 #[cfg(target_os = "windows")]
+fn to_windows_shell_path(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(stripped) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{}", stripped))
+    } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(stripped)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn discover_os_printers_impl() -> Vec<PrinterDevice> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -320,105 +332,177 @@ fn discover_os_printers_impl() -> Vec<PrinterDevice> {
 }
 
 #[cfg(target_os = "windows")]
-fn dispatch_windows_print(
-    verified_printer_name: &str,
+fn dispatch_windows_print_dialog(
     file_path: &Path,
-    copies: u32,
+    mode: &str,
     borderless: bool,
 ) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-    // Static PowerShell script reading verified values strictly from environment variables (zero string interpolation)
+    // Static PowerShell script reading verified values strictly from environment variables (zero interpolation).
+    // NEVER silently prints directly to a printer: always opens an interactive Windows OS print window
+    // so the user can choose the printer, open the installed printer driver's own settings/app, and confirm print.
     let ps_script = r#"
-Add-Type -AssemblyName System.Drawing
+$ErrorActionPreference = 'Stop'
 $filePath = $env:FOURCUT_PRINT_FILE
-$printerName = $env:FOURCUT_PRINTER_NAME
-$copies = [int]$env:FOURCUT_COPIES
+$mode = $env:FOURCUT_DIALOG_MODE
 $borderless = ($env:FOURCUT_BORDERLESS -eq '1')
 
-$img = [System.Drawing.Image]::FromFile($filePath)
-try {
-    $doc = New-Object System.Drawing.Printing.PrintDocument
-    $doc.PrinterSettings.PrinterName = $printerName
-    $doc.PrinterSettings.Copies = [int16][Math]::Max(1, [Math]::Min(10, $copies))
-    $doc.DefaultPageSettings.Landscape = $false
-    if ($borderless) {
-        $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
+if (-not (Test-Path -LiteralPath $filePath)) {
+    throw '출력할 이미지 파일을 찾을 수 없습니다.'
+}
+
+function Convert-ToPrintJpeg([string]$srcPath) {
+    if ([System.IO.Path]::GetExtension($srcPath).ToLowerInvariant() -ne '.png') {
+        return $srcPath
     }
-    $doc.add_PrintPage({
-        param($sender, $e)
-        $e.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-        $bounds = if ($borderless) { $e.PageBounds } else { $e.MarginBounds }
-        $scaleX = $bounds.Width / $img.Width
-        $scaleY = $bounds.Height / $img.Height
-        $scale = if ($borderless) { [Math]::Max($scaleX, $scaleY) } else { [Math]::Min($scaleX, $scaleY) }
-        $drawW = [int]([Math]::Round($img.Width * $scale))
-        $drawH = [int]([Math]::Round($img.Height * $scale))
-        $drawX = $bounds.Left + [int](($bounds.Width - $drawW) / 2)
-        $drawY = $bounds.Top + [int](($bounds.Height - $drawH) / 2)
-        $e.Graphics.DrawImage($img, $drawX, $drawY, $drawW, $drawH)
-        $e.HasMorePages = $false
-    })
-    $doc.Print()
-} finally {
-    $img.Dispose()
+    try {
+        Add-Type -AssemblyName System.Drawing
+        $jpgPath = [System.IO.Path]::ChangeExtension($srcPath, '.jpg')
+        $srcImg = [System.Drawing.Image]::FromFile($srcPath)
+        try {
+            $bmp = New-Object System.Drawing.Bitmap($srcImg.Width, $srcImg.Height)
+            try {
+                $g = [System.Drawing.Graphics]::FromImage($bmp)
+                try {
+                    $g.Clear([System.Drawing.Color]::White)
+                    $g.DrawImage($srcImg, 0, 0, $srcImg.Width, $srcImg.Height)
+                } finally {
+                    $g.Dispose()
+                }
+                $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+                if ($null -ne $jpegCodec) {
+                    $encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
+                    $encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]98)
+                    $bmp.Save($jpgPath, $jpegCodec, $encParams)
+                } else {
+                    $bmp.Save($jpgPath, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+                }
+            } finally {
+                $bmp.Dispose()
+            }
+        } finally {
+            $srcImg.Dispose()
+        }
+        if (Test-Path -LiteralPath $jpgPath) {
+            return $jpgPath
+        }
+    } catch {
+        return $srcPath
+    }
+    return $srcPath
+}
+
+function Show-NativeOsPrintDialog([string]$imgPath, [bool]$isBorderless) {
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    [System.Windows.Forms.Application]::EnableVisualStyles()
+
+    $img = [System.Drawing.Image]::FromFile($imgPath)
+    $doc = New-Object System.Drawing.Printing.PrintDocument
+    $dlg = New-Object System.Windows.Forms.PrintDialog
+    $owner = New-Object System.Windows.Forms.Form
+
+    try {
+        $doc.DocumentName = 'FourCut Studio Photo'
+        $doc.DefaultPageSettings.Landscape = $false
+        if ($isBorderless) {
+            $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
+        }
+        $doc.add_PrintPage({
+            param($sender, $e)
+            $e.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $e.Graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+            $bounds = if ($isBorderless) { $e.PageBounds } else { $e.MarginBounds }
+            $scaleX = $bounds.Width / $img.Width
+            $scaleY = $bounds.Height / $img.Height
+            $scale = [Math]::Min($scaleX, $scaleY)
+            $drawW = [int]([Math]::Round($img.Width * $scale))
+            $drawH = [int]([Math]::Round($img.Height * $scale))
+            $drawX = $bounds.Left + [int](($bounds.Width - $drawW) / 2)
+            $drawY = $bounds.Top + [int](($bounds.Height - $drawH) / 2)
+            $e.Graphics.DrawImage($img, $drawX, $drawY, $drawW, $drawH)
+            $e.HasMorePages = $false
+        })
+
+        $dlg.UseEXDialog = $true
+        $dlg.AllowSomePages = $false
+        $dlg.AllowSelection = $false
+        $dlg.AllowCurrentPage = $false
+        $dlg.Document = $doc
+
+        # Hidden TopMost owner guarantees the Windows OS print dialog appears in front of fullscreen kiosk windows
+        $owner.TopMost = $true
+        $owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+        $owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+        $owner.Opacity = 0
+        $owner.ShowInTaskbar = $false
+        $owner.Size = New-Object System.Drawing.Size(1, 1)
+        $owner.Show()
+        $owner.Activate()
+
+        $result = $dlg.ShowDialog($owner)
+        if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
+            $doc.Print()
+        }
+    } finally {
+        $owner.Close()
+        $owner.Dispose()
+        $dlg.Dispose()
+        $doc.Dispose()
+        $img.Dispose()
+    }
+}
+
+$printPath = Convert-ToPrintJpeg $filePath
+
+if ($mode -eq 'photos-app') {
+    Start-Process -FilePath $printPath
+    exit 0
+}
+
+if ($mode -eq 'os-dialog') {
+    Show-NativeOsPrintDialog $printPath $borderless
+    exit 0
+}
+
+# Default mode: 'wizard' -> Windows built-in Photo Printing Wizard ("사진 인쇄" 창)
+# Directly invokes Windows WIA Photo Printing Wizard (never dependent on .jpg verb hijacking and never silent).
+# Falls back to native Windows PrintDialog (PrintDlgEx) if WIA is unavailable.
+$wizardOpened = $false
+try {
+    $wia = New-Object -ComObject WIA.CommonDialog
+    try {
+        $wia.ShowPhotoPrintingWizard($printPath)
+        $wizardOpened = $true
+    } catch {
+        $refPath = $printPath
+        $wia.ShowPhotoPrintingWizard([ref]$refPath)
+        $wizardOpened = $true
+    }
+} catch {
+    $wizardOpened = $false
+}
+
+if (-not $wizardOpened) {
+    Show-NativeOsPrintDialog $printPath $borderless
 }
 "#;
 
+    let shell_path = to_windows_shell_path(file_path);
     let output = Command::new("powershell.exe")
         .creation_flags(CREATE_NO_WINDOW)
-        .env("FOURCUT_PRINT_FILE", file_path.as_os_str())
-        .env("FOURCUT_PRINTER_NAME", verified_printer_name)
-        .env("FOURCUT_COPIES", copies.to_string())
+        .env("FOURCUT_PRINT_FILE", shell_path.as_os_str())
+        .env("FOURCUT_DIALOG_MODE", mode)
         .env("FOURCUT_BORDERLESS", if borderless { "1" } else { "0" })
         .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", ps_script])
         .output()
-        .map_err(|e| format!("Windows 인쇄 프로세스 실행 실패: {}", e))?;
+        .map_err(|e| format!("Windows 인쇄 창 실행 실패: {}", e))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Windows 프린터 오류: {}", stderr.trim()));
-    }
-    Ok(())
-}
-
-#[cfg(not(target_os = "windows"))]
-fn dispatch_cups_print(
-    verified_printer_name: &str,
-    file_path: &Path,
-    copies: u32,
-    paper_size: &str,
-    borderless: bool,
-) -> Result<(), String> {
-    let media = match paper_size {
-        "a4" => "A4",
-        _ => "4x6",
-    };
-    let fit_opt = if borderless {
-        "fit-to-page"
-    } else {
-        "scaling=96"
-    };
-
-    let output = Command::new("lp")
-        .args([
-            "-d",
-            verified_printer_name,
-            "-n",
-            &copies.to_string(),
-            "-o",
-            &format!("media={}", media),
-            "-o",
-            fit_opt,
-        ])
-        .arg(file_path)
-        .output()
-        .map_err(|e| format!("CUPS(lp) 명령 실행 실패: {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("CUPS 프린터 오류: {}", stderr.trim()));
+        return Err(format!("Windows 인쇄 창 오류: {}", stderr.trim()));
     }
     Ok(())
 }
@@ -442,8 +526,7 @@ fn spawn_print_worker(shared: Arc<(Mutex<AppState>, Condvar)>) {
                     state.print_jobs[pos].public.progress = 25;
                     state.print_jobs[pos].public.updated_at = Utc::now().to_rfc3339();
                     let job = state.print_jobs[pos].clone();
-                    let allowed = state.allowed_printers.get(&job.public.printer_id).cloned();
-                    break Some((job, allowed));
+                    break Some(job);
                 }
                 state = match cvar.wait(state) {
                     Ok(g) => g,
@@ -452,11 +535,11 @@ fn spawn_print_worker(shared: Arc<(Mutex<AppState>, Condvar)>) {
             }
         };
 
-        let Some((job, allowed_printer)) = next_task else {
+        let Some(job) = next_task else {
             continue;
         };
 
-        // Mark printing
+        // Mark printing (OS dialog open)
         {
             let (lock, _) = &*shared;
             if let Ok(mut state) = lock.lock() {
@@ -472,40 +555,52 @@ fn spawn_print_worker(shared: Arc<(Mutex<AppState>, Condvar)>) {
             }
         }
 
-        // Execute OS printer command outside the mutex lock so UI stays completely non-blocking
-        let result: Result<(), String> = if job.public.printer_id == "virtual:async-spooler" {
-            thread::sleep(Duration::from_millis(1200));
-            Ok(())
-        } else if let Some(verified) = allowed_printer {
-            #[cfg(target_os = "windows")]
-            {
-                if verified.driver == "windows" {
-                    dispatch_windows_print(
-                        &verified.name,
-                        &job.file_path,
-                        job.public.copies,
-                        job.public.borderless,
-                    )
-                } else {
-                    Err("지원되지 않는 프린터 드라이버입니다.".to_string())
+        // Always open an interactive OS print window (never silently bypass printer driver UI)
+        let result: Result<(), String> = match job.public.printer_id.as_str() {
+            "win:photo-print-wizard" | "win:os-print-dialog" | "win:photos-app" => {
+                #[cfg(target_os = "windows")]
+                {
+                    let mode = match job.public.printer_id.as_str() {
+                        "win:os-print-dialog" => "os-dialog",
+                        "win:photos-app" => "photos-app",
+                        _ => "wizard",
+                    };
+                    dispatch_windows_print_dialog(&job.file_path, mode, job.public.borderless)
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    Command::new("open")
+                        .args(["-a", "Preview"])
+                        .arg(&job.file_path)
+                        .spawn()
+                        .map(|_| ())
+                        .map_err(|e| format!("미리보기 앱 실행 실패: {}", e))
+                }
+                #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+                {
+                    Command::new("xdg-open")
+                        .arg(&job.file_path)
+                        .spawn()
+                        .map(|_| ())
+                        .map_err(|e| format!("이미지 뷰어 실행 실패: {}", e))
                 }
             }
-            #[cfg(not(target_os = "windows"))]
-            {
-                if verified.driver == "cups" {
-                    dispatch_cups_print(
-                        &verified.name,
-                        &job.file_path,
-                        job.public.copies,
-                        &job.public.paper_size,
-                        job.public.borderless,
-                    )
-                } else {
-                    Err("지원되지 않는 프린터 드라이버입니다.".to_string())
+            "mac:preview-app" => {
+                #[cfg(target_os = "macos")]
+                {
+                    Command::new("open")
+                        .args(["-a", "Preview"])
+                        .arg(&job.file_path)
+                        .spawn()
+                        .map(|_| ())
+                        .map_err(|e| format!("미리보기 앱 실행 실패: {}", e))
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    Err("macOS 전용 미리보기 옵션입니다.".to_string())
                 }
             }
-        } else {
-            Err("OS에 등록되지 않은 프린터입니다. 프린터 목록을 새로고침하세요.".to_string())
+            _ => Err("지원되지 않는 출력 창 방식입니다. 출력 방식을 다시 선택해주세요.".to_string()),
         };
 
         // Commit completion/error state
@@ -539,23 +634,74 @@ fn spawn_print_worker(shared: Arc<(Mutex<AppState>, Condvar)>) {
 #[tauri::command]
 fn discover_printers(state: State<'_, SharedState>) -> Result<PrinterDiscoveryResponse, String> {
     let os_printers = discover_os_printers_impl();
+    let detected_names: Vec<String> = os_printers.iter().take(3).map(|p| p.name.clone()).collect();
+    let detected_suffix = if detected_names.is_empty() {
+        String::new()
+    } else {
+        format!(" (감지된 프린터: {})", detected_names.join(", "))
+    };
 
-    let mut all_printers = os_printers.clone();
-    all_printers.push(PrinterDevice {
-        id: "virtual:async-spooler".to_string(),
-        name: "로컬 비동기 스풀러 (테스트 / 파일 저장)".to_string(),
-        driver: "simulator".to_string(),
-        status: "ready".to_string(),
-        is_default: os_printers.is_empty(),
-        note: "물리 프린터 없이 비동기 출력 대기열과 PNG 스풀링을 테스트합니다".to_string(),
-    });
+    let mut all_printers = Vec::new();
+
+    #[cfg(target_os = "windows")]
+    {
+        all_printers.push(PrinterDevice {
+            id: "win:photo-print-wizard".to_string(),
+            name: "Windows 사진 인쇄 창 (사진 미리보기 · 드라이버 속성)".to_string(),
+            driver: "win-dialog".to_string(),
+            status: "ready".to_string(),
+            is_default: true,
+            note: format!(
+                "Windows 기본 '사진 인쇄' 창을 열어 프린터·용지·드라이버 옵션을 확인한 뒤 출력합니다{}",
+                detected_suffix
+            ),
+        });
+        all_printers.push(PrinterDevice {
+            id: "win:os-print-dialog".to_string(),
+            name: "Windows 기본 인쇄 대화상자 (프린터 · 드라이버 기본 설정)".to_string(),
+            driver: "win-dialog".to_string(),
+            status: "ready".to_string(),
+            is_default: false,
+            note: format!(
+                "Windows 표준 인쇄 창을 띄워 [기본 설정]에서 설치된 프린터 드라이버 앱을 거쳐 출력합니다{}",
+                detected_suffix
+            ),
+        });
+        all_printers.push(PrinterDevice {
+            id: "win:photos-app".to_string(),
+            name: "Windows 사진 앱으로 열기 (사진 앱에서 Ctrl+P 인쇄)".to_string(),
+            driver: "win-dialog".to_string(),
+            status: "ready".to_string(),
+            is_default: false,
+            note: "Windows 사진 앱으로 완성본을 열어 확인한 뒤 Ctrl+P로 인쇄합니다".to_string(),
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        all_printers.push(PrinterDevice {
+            id: "mac:preview-app".to_string(),
+            name: "macOS 미리보기 앱으로 열기 (Cmd+P 인쇄)".to_string(),
+            driver: "win-dialog".to_string(),
+            status: "ready".to_string(),
+            is_default: false,
+            note: format!(
+                "macOS 미리보기 앱으로 완성본을 열어 Cmd+P 인쇄 창에서 출력합니다{}",
+                detected_suffix
+            ),
+        });
+    }
+
     all_printers.push(PrinterDevice {
         id: "browser:dialog".to_string(),
-        name: "시스템 인쇄 대화상자 (4×6 인치)".to_string(),
+        name: "운영체제 시스템 인쇄 창 (미리보기 · 4×6 인치)".to_string(),
         driver: "browser".to_string(),
         status: "ready".to_string(),
-        is_default: false,
-        note: "OS 인쇄 설정 창을 직접 열어 출력합니다".to_string(),
+        is_default: cfg!(not(target_os = "windows")),
+        note: format!(
+            "OS 인쇄 미리보기 창을 열어 프린터와 드라이버 설정을 선택한 뒤 출력합니다{}",
+            detected_suffix
+        ),
     });
 
     let (lock, _) = &*state.inner;
@@ -624,8 +770,12 @@ fn enqueue_print_job(
     let (lock, cvar) = &*state.inner;
     let mut guard = lock.lock().map_err(|_| "앱 상태 잠금 오류".to_string())?;
 
-    if printer_id != "virtual:async-spooler" && !guard.allowed_printers.contains_key(&printer_id) {
-        return Err("등록된 OS 프린터 목록에서 프린터를 다시 선택해주세요.".to_string());
+    if printer_id != "win:photo-print-wizard"
+        && printer_id != "win:os-print-dialog"
+        && printer_id != "win:photos-app"
+        && printer_id != "mac:preview-app"
+    {
+        return Err("지원되는 OS 인쇄 창 방식을 선택해주세요.".to_string());
     }
 
     guard.job_counter += 1;
@@ -882,6 +1032,70 @@ fn list_archived_sessions(state: State<'_, SharedState>) -> Result<ArchiveListRe
         sessions,
         photos_dir: photos_root.to_string_lossy().to_string(),
     })
+}
+
+#[tauri::command]
+fn open_photos_folder(
+    session_id: Option<String>,
+    state: State<'_, SharedState>,
+) -> Result<String, String> {
+    let photos_root = {
+        let (lock, _) = &*state.inner;
+        lock.lock()
+            .map_err(|_| "앱 상태 잠금 오류".to_string())?
+            .photos_root
+            .clone()
+    };
+
+    fs::create_dir_all(&photos_root).map_err(|e| format!("저장 폴더 확인 실패: {}", e))?;
+    let canon_root = fs::canonicalize(&photos_root)
+        .map_err(|e| format!("저장 폴더 경로 확인 실패: {}", e))?;
+
+    let target_dir = if let Some(sid) = session_id.filter(|s| !s.trim().is_empty()) {
+        if !is_safe_id(&sid) {
+            return Err("올바르지 않은 세션 폴더 이름입니다.".to_string());
+        }
+        let candidate = canon_root.join(&sid);
+        if !candidate.is_dir() {
+            return Err("해당 세션 폴더를 찾을 수 없습니다.".to_string());
+        }
+        let canon_target = fs::canonicalize(&candidate)
+            .map_err(|e| format!("세션 폴더 경로 확인 실패: {}", e))?;
+        if !canon_target.starts_with(&canon_root) {
+            return Err("허용되지 않은 폴더 경로 접근입니다.".to_string());
+        }
+        canon_target
+    } else {
+        canon_root
+    };
+
+    #[cfg(target_os = "windows")]
+    {
+        let shell_dir = to_windows_shell_path(&target_dir);
+        Command::new("explorer.exe")
+            .arg(&shell_dir)
+            .spawn()
+            .map_err(|e| format!("탐색기 실행 실패: {}", e))?;
+        Ok(shell_dir.to_string_lossy().to_string())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(&target_dir)
+            .spawn()
+            .map_err(|e| format!("Finder 실행 실패: {}", e))?;
+        Ok(target_dir.to_string_lossy().to_string())
+    }
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        Command::new("xdg-open")
+            .arg(&target_dir)
+            .spawn()
+            .map_err(|e| format!("폴더 열기 실패: {}", e))?;
+        Ok(target_dir.to_string_lossy().to_string())
+    }
 }
 
 fn resolve_external_download_url(
@@ -1147,6 +1361,7 @@ pub fn run() {
             archive_cut,
             archive_final,
             list_archived_sessions,
+            open_photos_folder,
             upload_qr_external,
             test_qr_server,
         ])
