@@ -26,6 +26,13 @@ export interface FrameDefinition {
   isCustom?: boolean;
 }
 
+export interface FrameOverlay {
+  id: string;
+  name: string;
+  description: string;
+  imageUrl: string;
+}
+
 export interface CameraDeviceInfo {
   deviceId: string;
   label: string;

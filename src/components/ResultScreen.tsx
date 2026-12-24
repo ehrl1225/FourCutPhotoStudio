@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type {
   FrameDefinition,
+  FrameOverlay,
   PhotoFilter,
   PrintSettings,
   QrSettings,
@@ -25,6 +26,10 @@ import { getRuntimeKind, uploadPhotoForQrBridge } from '../platform/bridge';
 interface ResultScreenProps {
   sessionId: string;
   frame: FrameDefinition;
+  overlays: FrameOverlay[];
+  selectedOverlayId: string | null;
+  overlay: FrameOverlay | null;
+  onSelectOverlay: (overlayId: string | null) => void;
   cuts: Array<string | null>;
   printSettings: PrintSettings;
   onUpdatePrintSettings: (patch: Partial<PrintSettings>) => void;
@@ -46,6 +51,10 @@ const FILTERS: Array<{ id: PhotoFilter; label: string }> = [
 export function ResultScreen({
   sessionId,
   frame,
+  overlays,
+  selectedOverlayId,
+  overlay,
+  onSelectOverlay,
   cuts,
   printSettings,
   onUpdatePrintSettings,
@@ -77,7 +86,13 @@ export function ResultScreen({
     setRenderError(null);
     setQrResult(null);
 
-    compositeFourCut(frame, cuts, filter, printSettings.brightness)
+    compositeFourCut(
+      frame,
+      cuts,
+      filter,
+      printSettings.brightness,
+      overlay?.imageUrl ?? null
+    )
       .then((dataUrl) => {
         if (cancelled) return;
         setCompositeUrl(dataUrl);
@@ -95,7 +110,7 @@ export function ResultScreen({
     return () => {
       cancelled = true;
     };
-  }, [frame, cuts, filter, printSettings.brightness, onFinalCompositeReady]);
+  }, [frame, cuts, filter, printSettings.brightness, overlay?.imageUrl, onFinalCompositeReady]);
 
   // Clear stale QR code immediately if the configured QR server mode or URL changes
   useEffect(() => {
@@ -203,9 +218,12 @@ export function ResultScreen({
       <div className="grid items-start gap-8 lg:grid-cols-12">
         {/* Left: High-Resolution Composite Preview + Filter & Single Cut Retake */}
         <section className="flex flex-col items-center gap-5 rounded-2xl border border-white/10 bg-[#141418] p-6 lg:col-span-6">
-          <div className="flex w-full items-center justify-between">
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-semibold text-white">{frame.name}</h2>
+              <h2 className="text-sm font-semibold text-white">
+                {frame.name}
+                {overlay ? ` · ${overlay.name}` : ''}
+              </h2>
               <p className="font-mono text-xs text-zinc-400 tabular-nums">
                 {frame.canvasWidth} × {frame.canvasHeight} px · 자동 저장 완료
               </p>
@@ -224,6 +242,40 @@ export function ResultScreen({
                   }`}
                 >
                   {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Overlay quick switcher */}
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0B0B0D] px-3.5 py-2">
+            <span className="text-xs font-medium text-zinc-400 whitespace-nowrap">
+              오버레이
+            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onSelectOverlay(null)}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                  selectedOverlayId === null
+                    ? 'bg-[#1F1F27] text-white'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                없음
+              </button>
+              {overlays.map((ov, idx) => (
+                <button
+                  key={ov.id}
+                  type="button"
+                  onClick={() => onSelectOverlay(ov.id)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                    selectedOverlayId === ov.id
+                      ? 'bg-rose-600 text-white'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  오버레이 {idx + 1}
                 </button>
               ))}
             </div>

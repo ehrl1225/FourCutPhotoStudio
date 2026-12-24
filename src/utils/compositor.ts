@@ -71,7 +71,8 @@ export async function compositeFourCut(
   frame: FrameDefinition,
   photos: Array<string | null>,
   filter: PhotoFilter = 'none',
-  brightness = 0
+  brightness = 0,
+  overlayUrl?: string | null
 ): Promise<string> {
   const canvas = document.createElement('canvas');
   canvas.width = frame.canvasWidth;
@@ -84,10 +85,11 @@ export async function compositeFourCut(
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
-  const frameImg = await loadImage(frame.imageUrl);
-  const loadedPhotos = await Promise.all(
-    photos.map((p) => (p ? loadImage(p).catch(() => null) : Promise.resolve(null)))
-  );
+  const [frameImg, overlayImg, ...loadedPhotos] = await Promise.all([
+    loadImage(frame.imageUrl),
+    overlayUrl ? loadImage(overlayUrl).catch(() => null) : Promise.resolve(null),
+    ...photos.map((p) => (p ? loadImage(p).catch(() => null) : Promise.resolve(null))),
+  ]);
 
   // Fill neutral white base
   ctx.fillStyle = '#FFFFFF';
@@ -117,6 +119,17 @@ export async function compositeFourCut(
     // Opaque PNG frame: draw frame background first, then place photos cleanly inside exact slots
     ctx.drawImage(frameImg, 0, 0, canvas.width, canvas.height);
     drawSlots();
+  }
+
+  // Optional transparent character/sticker overlay drawn crisp above all 4 slots
+  if (overlayImg) {
+    ctx.save();
+    if (brightness !== 0) {
+      const bVal = Math.max(0.75, Math.min(1.25, 1 + brightness / 100));
+      ctx.filter = `brightness(${bVal.toFixed(2)})`;
+    }
+    ctx.drawImage(overlayImg, 0, 0, canvas.width, canvas.height);
+    ctx.restore();
   }
 
   return canvas.toDataURL('image/png', 1.0);

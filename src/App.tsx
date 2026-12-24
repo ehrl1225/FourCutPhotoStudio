@@ -11,6 +11,7 @@ import type {
   QrSettings,
 } from './types';
 import {
+  BUILTIN_OVERLAYS,
   deleteCustomFrame,
   loadFrames,
   resetBuiltinFrame,
@@ -105,6 +106,7 @@ export default function App() {
   const [selectedFrameId, setSelectedFrameId] = useState<string>(
     () => loadFrames()[0]?.id || 'winter-brick-tree'
   );
+  const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
 
   const [cameraConfig, setCameraConfig] = useState<CameraConfig>(loadStoredCameraConfig);
   const [qrSettings, setQrSettings] = useState<QrSettings>(loadStoredQrSettings);
@@ -169,6 +171,8 @@ export default function App() {
 
   const activeFrame =
     frames.find((f) => f.id === selectedFrameId) || frames[0];
+  const activeOverlay =
+    BUILTIN_OVERLAYS.find((o) => o.id === selectedOverlayId) || null;
 
   const handleToggleFullscreen = useCallback(async () => {
     const current = await getFullscreenStateBridge();
@@ -621,6 +625,9 @@ export default function App() {
             frames={frames}
             selectedFrameId={selectedFrameId}
             onSelectFrame={setSelectedFrameId}
+            overlays={BUILTIN_OVERLAYS}
+            selectedOverlayId={selectedOverlayId}
+            onSelectOverlay={setSelectedOverlayId}
             onSaveFrame={(saved) => setFrames(saveFrameUpdate(saved))}
             onResetBuiltinFrame={(id) => setFrames(resetBuiltinFrame(id))}
             onDeleteCustomFrame={(id) => {
@@ -641,6 +648,7 @@ export default function App() {
         {step === 'capture' && activeFrame && (
           <CaptureScreen
             frame={activeFrame}
+            overlay={activeOverlay}
             camera={camera}
             cameraConfig={cameraConfig}
             onUpdateCameraConfig={updateCameraConfig}
@@ -663,6 +671,10 @@ export default function App() {
           <ResultScreen
             sessionId={sessionId}
             frame={activeFrame}
+            overlays={BUILTIN_OVERLAYS}
+            selectedOverlayId={selectedOverlayId}
+            overlay={activeOverlay}
+            onSelectOverlay={setSelectedOverlayId}
             cuts={cuts}
             printSettings={printSettings}
             onUpdatePrintSettings={updatePrintSettings}
@@ -671,7 +683,9 @@ export default function App() {
             onStartPrint={async (dataUrl, copies) => {
               await dispatchPrintJob(dataUrl, {
                 copies,
-                frameName: activeFrame.name,
+                frameName: activeOverlay
+                  ? `${activeFrame.name} · ${activeOverlay.name}`
+                  : activeFrame.name,
                 isTestPage: false,
                 sessionId,
               });

@@ -6,13 +6,14 @@ import {
   Check,
   FlipHorizontal2,
   Grid3X3,
+  Layers,
   Maximize2,
   Minimize2,
   Pause,
   Play,
   RotateCcw,
 } from 'lucide-react';
-import type { CameraConfig, FrameDefinition } from '../types';
+import type { CameraConfig, FrameDefinition, FrameOverlay } from '../types';
 import type { UseCameraResult } from '../hooks/useCamera';
 import { formatCropSummary } from '../utils/cameraCrop';
 import { CroppedCameraVideo } from './CroppedCameraVideo';
@@ -20,6 +21,7 @@ import { playCompleteChime, playCountdownBeep, playShutterSound } from '../utils
 
 interface CaptureScreenProps {
   frame: FrameDefinition;
+  overlay: FrameOverlay | null;
   camera: UseCameraResult;
   cameraConfig: CameraConfig;
   onUpdateCameraConfig: (patch: Partial<CameraConfig>) => void;
@@ -36,6 +38,7 @@ interface CaptureScreenProps {
 
 export function CaptureScreen({
   frame,
+  overlay,
   camera,
   cameraConfig,
   onUpdateCameraConfig,
@@ -55,6 +58,7 @@ export function CaptureScreen({
   const [countdownNum, setCountdownNum] = useState<number>(0);
   const [showFlash, setShowFlash] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
+  const [showOverlayGuide, setShowOverlayGuide] = useState(true);
   const [reviewSnapshot, setReviewSnapshot] = useState<string | null>(null);
   const [autoRunning, setAutoRunning] = useState<boolean>(false);
 
@@ -273,6 +277,12 @@ export function CaptureScreen({
                   ? `${cameraConfig.countdownSeconds}초 카운트다운`
                   : '수동 셔터'}
               </span>
+              {overlay && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-rose-300">{overlay.name}</span>
+                </>
+              )}
               {formatCropSummary(cameraConfig.crop) && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -283,7 +293,7 @@ export function CaptureScreen({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onToggleFullscreen}
@@ -296,6 +306,20 @@ export function CaptureScreen({
             )}
             {isFullscreen ? '창 모드' : '전체화면'}
           </button>
+          {overlay && (
+            <button
+              type="button"
+              onClick={() => setShowOverlayGuide((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                showOverlayGuide
+                  ? 'border-rose-500/60 bg-rose-500/15 text-rose-200'
+                  : 'border-white/15 text-zinc-400 hover:text-white'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              오버레이 표시
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowGrid((g) => !g)}
@@ -358,6 +382,24 @@ export function CaptureScreen({
               </div>
             )}
 
+            {/* Pixel-aligned live slot overlay over viewfinder so subjects can pose with the character */}
+            {overlay && showOverlayGuide && camera.status === 'ready' && phase !== 'review' && (
+              <img
+                src={overlay.imageUrl}
+                alt={`${overlay.name} CUT 0${activeSlot + 1} 가이드`}
+                referrerPolicy="no-referrer"
+                className="pointer-events-none absolute select-none"
+                style={{
+                  width: `${(frame.canvasWidth / activeSlotSpec.width) * 100}%`,
+                  height: `${(frame.canvasHeight / activeSlotSpec.height) * 100}%`,
+                  left: `${-(activeSlotSpec.x / activeSlotSpec.width) * 100}%`,
+                  top: `${-(activeSlotSpec.y / activeSlotSpec.height) * 100}%`,
+                  maxWidth: 'none',
+                  maxHeight: 'none',
+                }}
+              />
+            )}
+
             {/* Rule of thirds guide */}
             {showGrid && phase !== 'review' && camera.status === 'ready' && (
               <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
@@ -367,15 +409,31 @@ export function CaptureScreen({
               </div>
             )}
 
-            {/* Review captured photo briefly */}
+            {/* Review captured photo briefly (with selected overlay layered on top) */}
             {phase === 'review' && reviewSnapshot && (
-              <div className="absolute inset-0 bg-black">
+              <div className="absolute inset-0 overflow-hidden bg-black">
                 <img
                   src={reviewSnapshot}
                   alt={`촬영된 ${activeSlot + 1}번째 컷`}
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
                 />
+                {overlay && (
+                  <img
+                    src={overlay.imageUrl}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="pointer-events-none absolute select-none"
+                    style={{
+                      width: `${(frame.canvasWidth / activeSlotSpec.width) * 100}%`,
+                      height: `${(frame.canvasHeight / activeSlotSpec.height) * 100}%`,
+                      left: `${-(activeSlotSpec.x / activeSlotSpec.width) * 100}%`,
+                      top: `${-(activeSlotSpec.y / activeSlotSpec.height) * 100}%`,
+                      maxWidth: 'none',
+                      maxHeight: 'none',
+                    }}
+                  />
+                )}
                 <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent px-4 py-4">
                   <div className="flex items-center justify-between text-xs font-semibold text-white">
                     <span>CUT 0{activeSlot + 1} 촬영 완료</span>
@@ -530,6 +588,15 @@ export function CaptureScreen({
                   className="pointer-events-none absolute inset-0 h-full w-full object-contain"
                 />
               )}
+
+              {overlay && (
+                <img
+                  src={overlay.imageUrl}
+                  alt={overlay.name}
+                  referrerPolicy="no-referrer"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                />
+              )}
             </div>
           </div>
 
@@ -537,6 +604,7 @@ export function CaptureScreen({
           <div className="grid grid-cols-4 gap-2.5">
             {cuts.map((cut, idx) => {
               const isCurrent = idx === activeSlot;
+              const slotSpec = frame.slots[idx] || frame.slots[0];
               return (
                 <div
                   key={idx}
@@ -562,6 +630,22 @@ export function CaptureScreen({
                       <div className="flex h-full items-center justify-center font-mono text-xs text-zinc-500">
                         0{idx + 1}
                       </div>
+                    )}
+                    {overlay && slotSpec && (
+                      <img
+                        src={overlay.imageUrl}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className="pointer-events-none absolute select-none"
+                        style={{
+                          width: `${(frame.canvasWidth / slotSpec.width) * 100}%`,
+                          height: `${(frame.canvasHeight / slotSpec.height) * 100}%`,
+                          left: `${-(slotSpec.x / slotSpec.width) * 100}%`,
+                          top: `${-(slotSpec.y / slotSpec.height) * 100}%`,
+                          maxWidth: 'none',
+                          maxHeight: 'none',
+                        }}
+                      />
                     )}
                     {savedCutFlags[idx] && (
                       <span

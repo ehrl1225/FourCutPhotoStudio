@@ -1,4 +1,19 @@
-import type { FrameDefinition } from '../types';
+import type { FrameDefinition, FrameOverlay } from '../types';
+
+export const BUILTIN_OVERLAYS: FrameOverlay[] = [
+  {
+    id: 'jesus-overlay-1',
+    name: '오버레이 1 (하트 포즈)',
+    description: '볼하트 · 머리위 하트 · 산타 반쪽하트 · 손하트 포즈',
+    imageUrl: '/assets/aistudio/jesus_1_overlay_48e78723.png',
+  },
+  {
+    id: 'jesus-overlay-2',
+    name: '오버레이 2 (브이 · 산타 포즈)',
+    description: '브이 · 머리위 하트 · 산타 포인팅 · 손하트 포즈',
+    imageUrl: '/assets/aistudio/jesus_2_overlay_27feaf95.png',
+  },
+];
 
 export const BUILTIN_FRAMES: FrameDefinition[] = [
   {

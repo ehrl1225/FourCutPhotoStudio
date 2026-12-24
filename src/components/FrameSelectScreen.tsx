@@ -4,6 +4,7 @@ import {
   Check,
   Eye,
   EyeOff,
+  Layers,
   Maximize2,
   Minimize2,
   Plus,
@@ -11,13 +12,16 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { CameraConfig, FrameDefinition } from '../types';
+import type { CameraConfig, FrameDefinition, FrameOverlay } from '../types';
 import { FrameEditorModal } from './FrameEditorModal';
 
 interface FrameSelectScreenProps {
   frames: FrameDefinition[];
   selectedFrameId: string;
   onSelectFrame: (frameId: string) => void;
+  overlays: FrameOverlay[];
+  selectedOverlayId: string | null;
+  onSelectOverlay: (overlayId: string | null) => void;
   onSaveFrame: (frame: FrameDefinition) => void;
   onResetBuiltinFrame: (frameId: string) => void;
   onDeleteCustomFrame: (frameId: string) => void;
@@ -32,6 +36,9 @@ export function FrameSelectScreen({
   frames,
   selectedFrameId,
   onSelectFrame,
+  overlays,
+  selectedOverlayId,
+  onSelectOverlay,
   onSaveFrame,
   onResetBuiltinFrame,
   onDeleteCustomFrame,
@@ -45,6 +52,7 @@ export function FrameSelectScreen({
   const [editingFrame, setEditingFrame] = useState<FrameDefinition | null | 'new'>(null);
 
   const activeFrame = frames.find((f) => f.id === selectedFrameId) || frames[0];
+  const activeOverlay = overlays.find((o) => o.id === selectedOverlayId) || null;
 
   return (
     <div className="mx-auto w-full max-w-[1380px] px-6 py-8">
@@ -91,6 +99,97 @@ export function FrameSelectScreen({
         </div>
       </div>
 
+      {/* Overlay Selection Strip */}
+      <section className="mb-7 rounded-2xl border border-white/10 bg-[#141418] p-5">
+        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Layers className="h-4 w-4 text-zinc-300" />
+            <h2 className="text-sm font-semibold text-white">함께 찍기 오버레이 선택</h2>
+            <span className="text-xs text-zinc-400">
+              · 선택 시 촬영 화면에서도 실시간 오버레이 가이드가 표시됩니다
+            </span>
+          </div>
+          <span className="text-xs font-medium text-rose-400">
+            {activeOverlay ? activeOverlay.name : '오버레이 없음'}
+          </span>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          {/* Option: No Overlay */}
+          <button
+            type="button"
+            onClick={() => onSelectOverlay(null)}
+            className={`flex items-center gap-3.5 rounded-xl border p-3 text-left transition-all ${
+              selectedOverlayId === null
+                ? 'border-rose-500 bg-[#1B1B22] ring-1 ring-rose-500/40'
+                : 'border-white/10 bg-[#0B0B0D] hover:border-white/25'
+            }`}
+          >
+            <div className="flex h-16 w-11 shrink-0 items-center justify-center rounded border border-dashed border-white/15 bg-[#141418] text-zinc-500">
+              <Layers className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-white">오버레이 없음</span>
+                {selectedOverlayId === null && (
+                  <Check className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                )}
+              </div>
+              <p className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+                선택한 프레임 디자인만 깔끔하게 적용합니다
+              </p>
+            </div>
+          </button>
+
+          {/* Built-in Overlay Options */}
+          {overlays.map((overlay) => {
+            const isOverlaySelected = selectedOverlayId === overlay.id;
+            return (
+              <button
+                key={overlay.id}
+                type="button"
+                onClick={() => onSelectOverlay(overlay.id)}
+                className={`flex items-center gap-3.5 rounded-xl border p-3 text-left transition-all ${
+                  isOverlaySelected
+                    ? 'border-rose-500 bg-[#1B1B22] ring-1 ring-rose-500/40'
+                    : 'border-white/10 bg-[#0B0B0D] hover:border-white/25'
+                }`}
+              >
+                <div className="relative h-16 w-11 shrink-0 overflow-hidden rounded border border-white/15 bg-white">
+                  {activeFrame && (
+                    <img
+                      src={activeFrame.imageUrl}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-contain"
+                    />
+                  )}
+                  <img
+                    src={overlay.imageUrl}
+                    alt={overlay.name}
+                    referrerPolicy="no-referrer"
+                    className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-semibold text-white">
+                      {overlay.name}
+                    </span>
+                    {isOverlaySelected && (
+                      <Check className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                    )}
+                  </div>
+                  <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-zinc-400">
+                    {overlay.description}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Frame Gallery Grid */}
       <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
         {frames.map((frame) => {
@@ -134,6 +233,14 @@ export function FrameSelectScreen({
                         </span>
                       </div>
                     ))}
+                  {activeOverlay && (
+                    <img
+                      src={activeOverlay.imageUrl}
+                      alt={activeOverlay.name}
+                      referrerPolicy="no-referrer"
+                      className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                    />
+                  )}
                 </div>
 
                 {isSelected && (
@@ -240,7 +347,11 @@ export function FrameSelectScreen({
           disabled={!activeFrame}
           className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-rose-500 disabled:opacity-40 whitespace-nowrap shrink-0"
         >
-          {activeFrame ? `${activeFrame.name} 프레임으로 촬영 시작` : '촬영 시작'}
+          {activeFrame
+            ? activeOverlay
+              ? `${activeFrame.name} + ${activeOverlay.name} 촬영 시작`
+              : `${activeFrame.name} 프레임으로 촬영 시작`
+            : '촬영 시작'}
           <ArrowRight className="h-4 w-4" />
         </button>
       </div>
