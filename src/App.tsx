@@ -17,6 +17,7 @@ import {
   saveFrameUpdate,
 } from './data/frames';
 import { useCamera } from './hooks/useCamera';
+import { DEFAULT_CAMERA_CROP, normalizeCameraCrop } from './utils/cameraCrop';
 import {
   writeDataUrlToDirectory,
   type LocalDirectoryHandle,
@@ -62,10 +63,18 @@ function loadStoredCameraConfig(): CameraConfig {
     countdownSeconds: 3,
     soundEnabled: true,
     useVirtualTestCamera: false,
+    crop: { ...DEFAULT_CAMERA_CROP },
   };
   try {
     const raw = localStorage.getItem(CAMERA_SETTINGS_KEY);
-    if (raw) return { ...fallback, ...JSON.parse(raw) };
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<CameraConfig>;
+      return {
+        ...fallback,
+        ...parsed,
+        crop: normalizeCameraCrop(parsed.crop),
+      };
+    }
   } catch {
     // ignore
   }
@@ -191,7 +200,11 @@ export default function App() {
 
   const updateCameraConfig = useCallback((patch: Partial<CameraConfig>) => {
     setCameraConfig((prev) => {
-      const next = { ...prev, ...patch };
+      const next: CameraConfig = {
+        ...prev,
+        ...patch,
+        crop: patch.crop ? normalizeCameraCrop(patch.crop) : normalizeCameraCrop(prev.crop),
+      };
       try {
         localStorage.setItem(CAMERA_SETTINGS_KEY, JSON.stringify(next));
       } catch {

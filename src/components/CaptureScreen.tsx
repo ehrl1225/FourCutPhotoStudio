@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 import type { CameraConfig, FrameDefinition } from '../types';
 import type { UseCameraResult } from '../hooks/useCamera';
+import { formatCropSummary } from '../utils/cameraCrop';
+import { CroppedCameraVideo } from './CroppedCameraVideo';
 import { playCompleteChime, playCountdownBeep, playShutterSound } from '../utils/sound';
 
 interface CaptureScreenProps {
@@ -70,17 +72,6 @@ export function CaptureScreen({
   useEffect(() => {
     return () => clearPendingTimer();
   }, [clearPendingTimer]);
-
-  useEffect(() => {
-    const videoEl = videoRef.current;
-    if (!videoEl) return;
-    if (camera.stream) {
-      videoEl.srcObject = camera.stream;
-      void videoEl.play().catch(() => {
-        // muted autoplay
-      });
-    }
-  }, [camera.stream]);
 
   // Compute next unfilled slot index
   const findNextEmptySlot = useCallback((currentIdx: number, latestCuts: Array<string | null>) => {
@@ -282,6 +273,12 @@ export function CaptureScreen({
                   ? `${cameraConfig.countdownSeconds}초 카운트다운`
                   : '수동 셔터'}
               </span>
+              {formatCropSummary(cameraConfig.crop) && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>여백 자름 {formatCropSummary(cameraConfig.crop)}</span>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -335,14 +332,13 @@ export function CaptureScreen({
             style={{ aspectRatio: slotAspect }}
           >
             {camera.status === 'ready' && camera.stream ? (
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                muted
-                className={`h-full w-full object-cover ${
-                  cameraConfig.mirror ? '-scale-x-100' : ''
-                }`}
+              <CroppedCameraVideo
+                videoRef={videoRef}
+                stream={camera.stream}
+                mirror={cameraConfig.mirror}
+                crop={cameraConfig.crop}
+                fallbackResolution={camera.actualResolution}
+                viewMode="cropped"
               />
             ) : (
               <div className="flex h-full flex-col items-center justify-center p-6 text-center">

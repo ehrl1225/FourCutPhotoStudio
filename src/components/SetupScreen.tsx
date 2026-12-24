@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Camera,
   Check,
+  Crop,
   FlipHorizontal2,
   FolderOpen,
   Maximize2,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import type {
   CameraConfig,
+  CameraCrop,
   PaperSize,
   PrintSettings,
   PrinterDevice,
@@ -30,6 +32,13 @@ import {
   type QrTestResult,
   type RuntimeKind,
 } from '../platform/bridge';
+import { CroppedCameraVideo } from './CroppedCameraVideo';
+import {
+  formatCropSummary,
+  getSafeCameraCrop,
+  hasActiveCameraCrop,
+  sanitizeCropValue,
+} from '../utils/cameraCrop';
 import { generatePrinterTestPage } from '../utils/compositor';
 import { playCountdownBeep, playShutterSound } from '../utils/sound';
 
@@ -86,24 +95,36 @@ export function SetupScreen({
   const [isTestingQrApi, setIsTestingQrApi] = useState(false);
   const [qrApiResult, setQrApiResult] = useState<QrTestResult | null>(null);
   const [qrApiError, setQrApiError] = useState<string | null>(null);
+  const [cropPreviewMode, setCropPreviewMode] = useState<'cropped' | 'guide'>('cropped');
+  const [linkVerticalCrop, setLinkVerticalCrop] = useState<boolean>(true);
+  const [measuredVideoDims, setMeasuredVideoDims] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
 
   useEffect(() => {
     setQrApiResult(null);
     setQrApiError(null);
   }, [qrSettings.mode, qrSettings.externalServerUrl, qrSettings.externalApiKey]);
 
-  useEffect(() => {
-    const videoEl = videoRef.current;
-    if (!videoEl) return;
-    if (camera.stream) {
-      videoEl.srcObject = camera.stream;
-      void videoEl.play().catch(() => {
-        // autoplay muted video
+  const effectiveVideoDims = measuredVideoDims || camera.actualResolution;
+  const safeCropInfo = effectiveVideoDims
+    ? getSafeCameraCrop(effectiveVideoDims.width, effectiveVideoDims.height, cameraConfig.crop)
+    : null;
+  const cropSummary = formatCropSummary(cameraConfig.crop);
+
+  const handleUpdateCropSide = (side: keyof CameraCrop, rawVal: string) => {
+    const val = sanitizeCropValue(Number(rawVal));
+    if (linkVerticalCrop && (side === 'top' || side === 'bottom')) {
+      onUpdateCameraConfig({
+        crop: { ...cameraConfig.crop, top: val, bottom: val },
       });
-    } else {
-      videoEl.srcObject = null;
+      return;
     }
-  }, [camera.stream]);
+    onUpdateCameraConfig({
+      crop: { ...cameraConfig.crop, [side]: val },
+    });
+  };
 
   const handleTestShutter = () => {
     if (cameraConfig.soundEnabled) {
@@ -238,11 +259,14 @@ export function SetupScreen({
                       ? '카메라 초기화 중'
                       : '연결 대기'}
                 </span>
-                {camera.actualResolution && (
+                {effectiveVideoDims && (
                   <>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono">
-                      {camera.actualResolution.width} × {camera.actualResolution.height}
+                      {effectiveVideoDims.width} × {effectiveVideoDims.height}
+                      {safeCropInfo && hasActiveCameraCrop(cameraConfig.crop)
+                        ? ` → ${safeCropInfo.sw} × ${safeCropInfo.sh}`
+                        : ''}
                     </span>
                   </>
                 )}
@@ -319,14 +343,14 @@ export function SetupScreen({
           {/* Live Video Preview Viewport */}
           <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-white/10 bg-[#0B0B0D]">
             {camera.status === 'ready' && camera.stream ? (
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                muted
-                className={`h-full w-full object-cover ${
-                  cameraConfig.mirror ? '-scale-x-100' : ''
-                }`}
+              <CroppedCameraVideo
+                videoRef={videoRef}
+                stream={camera.stream}
+                mirror={cameraConfig.mirror}
+                crop={cameraConfig.crop}
+                fallbackResolution={camera.actualResolution}
+                viewMode={cropPreviewMode}
+                onVideoDimensions={setMeasuredVideoDims}
               />
             ) : (
               <div className="flex h-full flex-col items-center justify-center p-8 text-center">
@@ -362,8 +386,8 @@ export function SetupScreen({
               </div>
             )}
 
-            {/* Subtle 4:5 portrait crop guide inside wide preview */}
-            {camera.status === 'ready' && (
+            {/* Subtle 4:5 portrait crop guide inside cropped preview */}
+            {camera.status === 'ready' && cropPreviewMode === 'cropped' && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                 <div className="h-[88%] aspect-[698/846] rounded border border-white/35 shadow-[0_0_0_9999px_rgba(0,0,0,0.34)]">
                   <div className="px-2 py-1 font-mono text-[10px] text-white/80">
@@ -377,6 +401,129 @@ export function SetupScreen({
             {shutterFlash && (
               <div className="animate-shutter-flash pointer-events-none absolute inset-0 bg-white" />
             )}
+          </div>
+
+          {/* Camera Black-Bar / Margin Crop Controls */}
+          <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#0B0B0D] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Crop className="h-4 w-4 text-zinc-300" />
+                <span className="text-xs font-semibold text-white">
+                  카메라 여백 자르기 (검은 선 제거)
+                </span>
+                {cropSummary && (
+                  <span className="font-mono text-[11px] text-rose-300 tabular-nums">
+                    · {cropSummary}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-400 select-none">
+                  <input
+                    type="checkbox"
+                    checked={linkVerticalCrop}
+                    onChange={(e) => setLinkVerticalCrop(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-rose-600"
+                  />
+                  상하 동일 적용
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCropPreviewMode((prev) =>
+                      prev === 'cropped' ? 'guide' : 'cropped'
+                    )
+                  }
+                  className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    cropPreviewMode === 'guide'
+                      ? 'border-rose-500/60 bg-rose-500/15 text-rose-200'
+                      : 'border-white/15 bg-white/5 text-zinc-300 hover:bg-white/10'
+                  }`}
+                >
+                  {cropPreviewMode === 'guide' ? '자른 결과 보기' : '원본 자름선 보기'}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              {(
+                [
+                  { key: 'top', label: '상단 (px)' },
+                  { key: 'bottom', label: '하단 (px)' },
+                  { key: 'left', label: '좌측 (px)' },
+                  { key: 'right', label: '우측 (px)' },
+                ] as const
+              ).map(({ key, label }) => (
+                <label key={key} className="flex flex-col gap-1">
+                  <span className="text-[11px] text-zinc-400">{label}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={2000}
+                    step={1}
+                    value={cameraConfig.crop[key]}
+                    onChange={(e) => handleUpdateCropSide(key, e.target.value)}
+                    className="rounded-lg border border-white/15 bg-[#141418] px-2.5 py-1.5 font-mono text-xs text-white tabular-nums focus:border-rose-500 focus:outline-none"
+                  />
+                </label>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-zinc-500">빠른 설정:</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateCameraConfig({
+                      crop: { top: 0, bottom: 0, left: 0, right: 0 },
+                    })
+                  }
+                  className="rounded border border-white/15 px-2 py-1 text-[11px] text-zinc-300 transition-colors hover:bg-white/10 whitespace-nowrap"
+                >
+                  초기화 (0px)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateCameraConfig({
+                      crop: { ...cameraConfig.crop, top: 42, bottom: 42 },
+                    })
+                  }
+                  className="rounded border border-white/15 px-2 py-1 text-[11px] text-zinc-200 transition-colors hover:bg-white/10 whitespace-nowrap"
+                >
+                  상하 42px
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateCameraConfig({
+                      crop: { ...cameraConfig.crop, top: 60, bottom: 60 },
+                    })
+                  }
+                  className="rounded border border-white/15 px-2 py-1 text-[11px] text-zinc-300 transition-colors hover:bg-white/10 whitespace-nowrap"
+                >
+                  상하 60px
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateCameraConfig({
+                      crop: { ...cameraConfig.crop, left: 42, right: 42 },
+                    })
+                  }
+                  className="rounded border border-white/15 px-2 py-1 text-[11px] text-zinc-300 transition-colors hover:bg-white/10 whitespace-nowrap"
+                >
+                  좌우 42px
+                </button>
+              </div>
+              {safeCropInfo && effectiveVideoDims && (
+                <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                  출력 해상도 {safeCropInfo.sw} × {safeCropInfo.sh}
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Camera Test Action Row */}
@@ -450,7 +597,9 @@ export function SetupScreen({
                   카메라 셔터 캡처 정상 확인
                 </div>
                 <p className="mt-0.5 text-xs text-zinc-400">
-                  실제 촬영 시 4:5 세로 비율에 맞춰 프레임 빈칸으로 자동 중앙 크롭됩니다.
+                  {cropSummary
+                    ? `여백 자르기(${cropSummary})가 적용된 상태로 저장·합성됩니다.`
+                    : '실제 촬영 시 4:5 세로 비율에 맞춰 프레임 빈칸으로 자동 중앙 크롭됩니다.'}
                 </p>
               </div>
             </div>

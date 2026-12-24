@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CameraConfig, CameraDeviceInfo } from '../types';
+import { getSafeCameraCrop } from '../utils/cameraCrop';
 import { drawVirtualStudioFrame } from '../utils/compositor';
 
 const RESOLUTION_MAP = {
@@ -193,16 +194,17 @@ export function useCamera(config: CameraConfig, active: boolean): UseCameraResul
     (videoEl: HTMLVideoElement | null, mirror: boolean): string | null => {
       if (config.useVirtualTestCamera && virtualCanvasRef.current) {
         const src = virtualCanvasRef.current;
+        const safe = getSafeCameraCrop(src.width, src.height, config.crop);
         const out = document.createElement('canvas');
-        out.width = src.width;
-        out.height = src.height;
+        out.width = safe.sw;
+        out.height = safe.sh;
         const ctx = out.getContext('2d');
         if (!ctx) return null;
         if (mirror) {
           ctx.translate(out.width, 0);
           ctx.scale(-1, 1);
         }
-        ctx.drawImage(src, 0, 0);
+        ctx.drawImage(src, safe.sx, safe.sy, safe.sw, safe.sh, 0, 0, safe.sw, safe.sh);
         return out.toDataURL('image/jpeg', 0.95);
       }
 
@@ -210,9 +212,10 @@ export function useCamera(config: CameraConfig, active: boolean): UseCameraResul
         return null;
       }
 
+      const safe = getSafeCameraCrop(videoEl.videoWidth, videoEl.videoHeight, config.crop);
       const out = document.createElement('canvas');
-      out.width = videoEl.videoWidth;
-      out.height = videoEl.videoHeight;
+      out.width = safe.sw;
+      out.height = safe.sh;
       const ctx = out.getContext('2d');
       if (!ctx) return null;
 
@@ -220,10 +223,10 @@ export function useCamera(config: CameraConfig, active: boolean): UseCameraResul
         ctx.translate(out.width, 0);
         ctx.scale(-1, 1);
       }
-      ctx.drawImage(videoEl, 0, 0, out.width, out.height);
+      ctx.drawImage(videoEl, safe.sx, safe.sy, safe.sw, safe.sh, 0, 0, safe.sw, safe.sh);
       return out.toDataURL('image/jpeg', 0.95);
     },
-    [config.useVirtualTestCamera]
+    [config.crop, config.useVirtualTestCamera]
   );
 
   return {

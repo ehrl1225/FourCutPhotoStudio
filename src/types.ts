@@ -31,6 +31,13 @@ export interface CameraDeviceInfo {
   label: string;
 }
 
+export interface CameraCrop {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
 export interface CameraConfig {
   deviceId: string;
   resolution: 'fhd' | 'hd' | 'uhd';
@@ -38,6 +45,7 @@ export interface CameraConfig {
   countdownSeconds: 3 | 5 | 0; // 0 = 수동 셔터
   soundEnabled: boolean;
   useVirtualTestCamera: boolean;
+  crop: CameraCrop;
 }
 
 export interface PrinterDevice {
